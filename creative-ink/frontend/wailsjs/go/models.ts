@@ -65,6 +65,7 @@ export namespace config {
 	    default: any;
 	    scopes: string[];
 	    description: string;
+	    values?: string[];
 	    value: any;
 	    scope: string;
 	
@@ -79,6 +80,7 @@ export namespace config {
 	        this.default = source["default"];
 	        this.scopes = source["scopes"];
 	        this.description = source["description"];
+	        this.values = source["values"];
 	        this.value = source["value"];
 	        this.scope = source["scope"];
 	    }
