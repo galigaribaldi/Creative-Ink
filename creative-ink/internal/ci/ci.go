@@ -99,10 +99,13 @@ type ConfigService interface {
 }
 
 // IsCommand reports whether a terminal line is a reserved `ci` command
-// (first word "ci", ignoring leading spaces).
+// (first argument "ci", falling back to the first word on a syntax error).
 func IsCommand(line string) bool {
-	fields := strings.Fields(line)
-	return len(fields) > 0 && fields[0] == "ci"
+	args, err := splitArgs(line)
+	if err != nil {
+		args = strings.Fields(line)
+	}
+	return len(args) > 0 && args[0] == "ci"
 }
 
 // ── config ─────────────────────────────────────────────────────────────────

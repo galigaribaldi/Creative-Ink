@@ -200,10 +200,14 @@ func Run(ctx context.Context, line string, env Env) (string, error) {
 	if env.runPasses == nil {
 		env.runPasses = compiler.RunPasses
 	}
-	args := strings.Fields(line)[1:] // drop "ci"
-	if len(args) == 0 {
+	args, err := splitArgs(line)
+	if err != nil {
+		return "", usage("%s", err)
+	}
+	if len(args) <= 1 {
 		return helpText(), nil
 	}
+	args = args[1:] // drop "ci"
 	cmd, ok := lookup(args[0])
 	if !ok {
 		return helpText(), usage("subcomando desconocido %q", args[0])
@@ -231,6 +235,7 @@ func helpText() string {
 	b.WriteString(`
 Se aplican al archivo principal (★) o, si no hay, al .tex abierto.
 En la Terminal CI se escriben sin "ci"; Tab completa. ci guide genera esta guía en PDF.
+Usa comillas simples o dobles para agrupar argumentos con espacios.
 La salida completa de cada comando se guarda en disco: "Salida completa" la muestra.
 `)
 	return b.String()

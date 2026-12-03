@@ -34,6 +34,25 @@ func TestHelpIsGeneratedFromTheRegistry(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsQuotedArgument(t *testing.T) {
+	env := Env{Config: &fakeConfig{}}
+	out, err := Run(context.Background(), "ci config get \"compile.auto\"", env)
+	require.NoError(t, err)
+	require.Contains(t, out, "compile.auto = off")
+}
+
+func TestRunReportsUnclosedQuotesAsUsageError(t *testing.T) {
+	_, err := Run(context.Background(), "ci config get \"compile.auto", Env{})
+	require.ErrorIs(t, err, ErrUsage)
+	require.ErrorContains(t, err, "comillas sin cerrar")
+}
+
+func TestIsCommandHandlesQuotes(t *testing.T) {
+	assert.True(t, IsCommand("'ci' help"))
+	assert.True(t, IsCommand("ci \"abc"))
+	assert.False(t, IsCommand("echo ci \"abc"))
+}
+
 func TestInfoCompletionsStopAtPlaceholders(t *testing.T) {
 	completions := map[string]string{}
 	for _, c := range Info() {
