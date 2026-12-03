@@ -20,15 +20,19 @@ func fakeProbes() probes {
 }
 
 func TestCheckHealthMapsEachTool(t *testing.T) {
-	installed := map[string]bool{"xelatex": true, "biber": true}
-	p := fakeProbes()
-	p.lookup = func(name string) bool { return installed[name] }
-
-	got := checkHealth(p)
-
-	if !got.HasXeLaTeX || got.HasLatexmk || !got.HasBiber {
-		t.Fatalf("tools = xelatex:%v latexmk:%v biber:%v, want true/false/true",
-			got.HasXeLaTeX, got.HasLatexmk, got.HasBiber)
+	names := []string{"pdflatex", "xelatex", "lualatex", "latexmk", "bibtex", "biber", "kpsewhich"}
+	for _, installed := range names {
+		t.Run(installed, func(t *testing.T) {
+			p := fakeProbes()
+			p.lookup = func(name string) bool { return name == installed }
+			got := checkHealth(p)
+			available := []bool{got.HasPdfLaTeX, got.HasXeLaTeX, got.HasLuaLaTeX, got.HasLatexmk, got.HasBibTeX, got.HasBiber, got.HasKpsewhich}
+			for i, name := range names {
+				if want := name == installed; available[i] != want {
+					t.Errorf("%s availability = %v, want %v", name, available[i], want)
+				}
+			}
+		})
 	}
 }
 
@@ -36,7 +40,8 @@ func TestCheckHealthHardwareProfile(t *testing.T) {
 	got := checkHealth(fakeProbes())
 
 	want := HealthStatus{
-		HasXeLaTeX: true, HasLatexmk: true, HasBiber: true,
+		HasPdfLaTeX: true, HasXeLaTeX: true, HasLuaLaTeX: true,
+		HasLatexmk: true, HasBibTeX: true, HasBiber: true, HasKpsewhich: true,
 		TotalRAMGB: 16, CPUCores: 8, FreeDiskSpaceGB: 250,
 		HardwareTier: TierAdvanced, HardwareTierID: TierIDAdvanced,
 		Repository: RepositoryOptions{OS: "darwin", Warnings: []string{}},

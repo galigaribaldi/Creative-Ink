@@ -47,9 +47,13 @@ const (
 // human-readable message is appended to Warnings, while the rest still report.
 type HealthStatus struct {
 	// LaTeX toolchain
-	HasXeLaTeX bool `json:"hasXeLaTeX"`
-	HasLatexmk bool `json:"hasLatexmk"`
-	HasBiber   bool `json:"hasBiber"`
+	HasPdfLaTeX  bool `json:"hasPdfLaTeX"`
+	HasXeLaTeX   bool `json:"hasXeLaTeX"`
+	HasLuaLaTeX  bool `json:"hasLuaLaTeX"`
+	HasLatexmk   bool `json:"hasLatexmk"`
+	HasBibTeX    bool `json:"hasBibTeX"`
+	HasBiber     bool `json:"hasBiber"`
+	HasKpsewhich bool `json:"hasKpsewhich"`
 
 	// Hardware profile
 	TotalRAMGB      float64 `json:"totalRAMGB"`
@@ -108,12 +112,16 @@ func CheckHealth() HealthStatus {
 // checkHealth is the testable core.
 func checkHealth(p probes) HealthStatus {
 	s := HealthStatus{
-		HasXeLaTeX: p.lookup("xelatex"),
-		HasLatexmk: p.lookup("latexmk"),
-		HasBiber:   p.lookup("biber"),
-		CPUCores:   p.numCPU(),
-		Repository: p.repository(),
-		Warnings:   []string{},
+		HasPdfLaTeX:  p.lookup("pdflatex"),
+		HasXeLaTeX:   p.lookup("xelatex"),
+		HasLuaLaTeX:  p.lookup("lualatex"),
+		HasLatexmk:   p.lookup("latexmk"),
+		HasBibTeX:    p.lookup("bibtex"),
+		HasBiber:     p.lookup("biber"),
+		HasKpsewhich: p.lookup("kpsewhich"),
+		CPUCores:     p.numCPU(),
+		Repository:   p.repository(),
+		Warnings:     []string{},
 	}
 
 	ramOK := false
