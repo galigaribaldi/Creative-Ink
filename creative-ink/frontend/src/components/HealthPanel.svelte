@@ -7,9 +7,13 @@
 
   // Maps each HealthStatus field (json tag in Go) to its display label.
   const TOOLS = [
+    { key: 'hasLatexmk', label: 'latexmk' },
+    { key: 'hasPdfLaTeX', label: 'pdfLaTeX' },
     { key: 'hasXeLaTeX', label: 'XeLaTeX' },
-    { key: 'hasLatexmk', label: 'Latexmk' },
-    { key: 'hasBiber', label: 'Biber' }
+    { key: 'hasLuaLaTeX', label: 'LuaLaTeX' },
+    { key: 'hasBibTeX', label: 'BibTeX' },
+    { key: 'hasBiber', label: 'Biber' },
+    { key: 'hasKpsewhich', label: 'kpsewhich' }
   ]
 
   /** @type {import('../../wailsjs/go/models').system.HealthStatus | null} */
