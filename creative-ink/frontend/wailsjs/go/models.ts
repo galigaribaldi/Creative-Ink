@@ -897,9 +897,13 @@ export namespace system {
 		}
 	}
 	export class HealthStatus {
+	    hasPdfLaTeX: boolean;
 	    hasXeLaTeX: boolean;
+	    hasLuaLaTeX: boolean;
 	    hasLatexmk: boolean;
+	    hasBibTeX: boolean;
 	    hasBiber: boolean;
+	    hasKpsewhich: boolean;
 	    totalRAMGB: number;
 	    cpuCores: number;
 	    freeDiskSpaceGB: number;
@@ -914,9 +918,13 @@ export namespace system {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hasPdfLaTeX = source["hasPdfLaTeX"];
 	        this.hasXeLaTeX = source["hasXeLaTeX"];
+	        this.hasLuaLaTeX = source["hasLuaLaTeX"];
 	        this.hasLatexmk = source["hasLatexmk"];
+	        this.hasBibTeX = source["hasBibTeX"];
 	        this.hasBiber = source["hasBiber"];
+	        this.hasKpsewhich = source["hasKpsewhich"];
 	        this.totalRAMGB = source["totalRAMGB"];
 	        this.cpuCores = source["cpuCores"];
 	        this.freeDiskSpaceGB = source["freeDiskSpaceGB"];
