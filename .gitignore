@@ -28,3 +28,7 @@ Thumbs.db
 *.vrb
 # Escritura atómica de FileManager (si la app se cierra a mitad de un guardado)
 *.tex.tmp
+
+# Codex: encargos e informes de los agentes (locales)
+.codex/tasks/
+.codex/reports/

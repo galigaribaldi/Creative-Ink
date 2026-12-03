@@ -14,7 +14,12 @@
       "Bash(go env:*)",
       "Bash(wails doctor)",
       "Bash(which:*)",
-      "Bash(ls:*)"
+      "Bash(ls:*)",
+      "Bash(codex --version)",
+      "Bash(codex login status)",
+      "Bash(codex review:*)",
+      "Bash(codex exec -s read-only:*)",
+      "Bash(codex exec -s workspace-write:*)"
     ],
     "ask": [
       "Bash(git checkout:*)",
@@ -78,7 +83,11 @@
       "Bash(xelatex:*)",
       "Bash(lualatex:*)",
 
-      "Bash(rm -rf:*)"
+      "Bash(rm -rf:*)",
+      "Bash(codex exec --dangerously-bypass-approvals-and-sandbox:*)",
+      "Bash(codex exec -s danger-full-access:*)",
+      "Bash(codex cloud:*)",
+      "Bash(codex apply:*)"  
     ]
   }
 }
