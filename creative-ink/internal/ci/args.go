@@ -7,7 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// splitArgs groups quoted parts of a ci argument and removes the quote delimiters.
+// splitArgs groups quoted parts of a ci argument. Inside a quoted part, two
+// consecutive matching quotes produce one literal quote. Backslashes are always literal.
 func splitArgs(line string) ([]string, error) {
 	var args []string
 	var arg strings.Builder
@@ -21,7 +22,12 @@ func splitArgs(line string) ([]string, error) {
 
 		switch {
 		case quote != 0 && char == quote:
-			quote = 0
+			if len(line) > 0 && line[0] == byte(quote) {
+				arg.WriteString(part)
+				line = line[1:]
+			} else {
+				quote = 0
+			}
 		case quote == 0 && (char == '\'' || char == '"'):
 			quote = char
 			started = true
@@ -31,9 +37,6 @@ func splitArgs(line string) ([]string, error) {
 				arg.Reset()
 				started = false
 			}
-		case quote == '"' && char == '\\' && len(line) > 0 && (line[0] == '"' || line[0] == '\\'):
-			arg.WriteByte(line[0])
-			line = line[1:]
 		default:
 			arg.WriteString(part)
 			started = true

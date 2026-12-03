@@ -235,7 +235,7 @@ func helpText() string {
 	b.WriteString(`
 Se aplican al archivo principal (★) o, si no hay, al .tex abierto.
 En la Terminal CI se escriben sin "ci"; Tab completa. ci guide genera esta guía en PDF.
-Usa comillas simples o dobles para agrupar argumentos con espacios.
+Usa comillas simples o dobles para agrupar argumentos con espacios. Dentro, duplica la comilla que abre el grupo para escribirla. La barra invertida siempre es literal.
 La salida completa de cada comando se guarda en disco: "Salida completa" la muestra.
 `)
 	return b.String()
