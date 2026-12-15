@@ -61,6 +61,10 @@ const closeFlushTimeout = 2 * time.Second
 // previewSnapshotsKept: the PDF on screen, the one loading and one spare.
 const previewSnapshotsKept = 3
 
+// AppVersion is compared by Memorandum-tex's compat package when it decides
+// whether a template can be used by this Creative-ink release.
+const AppVersion = "1.0.0"
+
 const (
 	closeAnywayButton = "Cerrar sin guardar"
 	cancelCloseButton = "Cancelar"

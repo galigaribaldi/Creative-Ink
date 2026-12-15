@@ -144,6 +144,28 @@ func TestCompileLaTeXRejectsBadFilename(t *testing.T) {
 	}
 }
 
+func TestCompileLaTeXRejectsMissingEngineBeforeLatexmk(t *testing.T) {
+	var lookups []string
+	logs, err := compileLaTeXContext(
+		WithCompileOptions(context.Background(), CompileOptions{Engine: "pdflatex"}),
+		t.TempDir(),
+		"main.tex",
+		func(name string) (string, bool) {
+			lookups = append(lookups, name)
+			return "", false
+		},
+	)
+	if err == nil || !strings.Contains(err.Error(), "el motor pdflatex no está instalado") {
+		t.Fatalf("error = %v", err)
+	}
+	if got := strings.Join(lookups, ","); got != "pdflatex" {
+		t.Fatalf("lookups = %q; latexmk must not be looked up or launched", got)
+	}
+	if finishedLog := toResult(logs, err).Logs; !strings.Contains(finishedLog, "el motor pdflatex no está instalado") {
+		t.Fatalf("compile:finished log = %q", finishedLog)
+	}
+}
+
 // TestCompileLaTeXIntegration runs the real toolchain. It is opt-in because
 // it needs a TeX installation and takes seconds:
 //
@@ -182,11 +204,17 @@ func TestLatexmkArgsWithoutTheProjectRC(t *testing.T) {
 	defer func(f func() []string) { userLatexmkRCFiles = f }(userLatexmkRCFiles)
 	userLatexmkRCFiles = func() []string { return []string{"/home/u/.latexmkrc"} }
 
-	trusted := latexmkArgs("main.tex", CompileOptions{})
+	trusted, engine, err := latexmkArgs("main.tex", CompileOptions{})
+	if err != nil || engine != "xelatex" {
+		t.Fatalf("default engine = %q, %v", engine, err)
+	}
 	if strings.Contains(strings.Join(trusted, " "), "-norc") {
 		t.Fatalf("trusted = %q", trusted)
 	}
-	restricted := latexmkArgs("main.tex", CompileOptions{NoRC: true})
+	restricted, _, err := latexmkArgs("main.tex", CompileOptions{NoRC: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "-norc -r /home/u/.latexmkrc -xelatex -interaction=nonstopmode -halt-on-error -synctex=1 main.tex"
 	if got := strings.Join(restricted, " "); got != want {
 		t.Fatalf("restricted =\n %q\nwant\n %q", got, want)
@@ -194,5 +222,30 @@ func TestLatexmkArgsWithoutTheProjectRC(t *testing.T) {
 	ctx := WithCompileOptions(context.Background(), CompileOptions{NoRC: true})
 	if !CompileOptionsFrom(ctx).NoRC || CompileOptionsFrom(context.Background()).NoRC {
 		t.Fatal("options must travel in the context")
+	}
+}
+
+func TestLatexmkArgsEngines(t *testing.T) {
+	for _, tc := range []struct {
+		engine string
+		flag   string
+	}{
+		{"pdflatex", "-pdf"},
+		{"xelatex", "-xelatex"},
+		{"lualatex", "-lualatex"},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			args, engine, err := latexmkArgs("main.tex", CompileOptions{Engine: tc.engine})
+			if err != nil || engine != tc.engine {
+				t.Fatalf("latexmkArgs = %v, %q, %v", args, engine, err)
+			}
+			if got := args[0]; got != tc.flag {
+				t.Fatalf("flag = %q, want %q", got, tc.flag)
+			}
+		})
+	}
+
+	if args, engine, err := latexmkArgs("main.tex", CompileOptions{Engine: "luatex"}); err == nil || args != nil || engine != "" {
+		t.Fatalf("unknown engine = %v, %q, %v; it must never reach latexmk", args, engine, err)
 	}
 }

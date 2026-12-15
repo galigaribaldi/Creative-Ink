@@ -20,6 +20,7 @@ import (
 	"creative-ink/internal/compiler"
 	"creative-ink/internal/config"
 	"creative-ink/internal/core"
+	"creative-ink/internal/system"
 )
 
 // tikzCacheDir is the TikZ externalization cache of the project (Makefile
@@ -80,6 +81,7 @@ type Env struct {
 	// Overridable in tests.
 	runPasses    func(ctx context.Context, workdir string, passes []compiler.Pass, after func() string, out compiler.BuildOutput) (string, error)
 	compileGuide func(ctx context.Context, workdir, filename string) (string, error)
+	findBinary   func(name string) (string, bool)
 }
 
 // TrustService is the trust of the compile target's folder.
@@ -336,10 +338,11 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 		return "", err
 	}
 	texFile := stem + ".tex"
+	engine := configuredEngine(env.Config)
 	// -synctex=1 keeps PDF ↔ source navigation working after a manual build.
-	xelatex := func(continueOnError bool, extra ...string) compiler.Pass {
+	texPass := func(continueOnError bool, extra ...string) compiler.Pass {
 		return compiler.Pass{
-			Tool:            "xelatex",
+			Tool:            engine,
 			Args:            append([]string{"-interaction=nonstopmode", "-synctex=1"}, extra...),
 			ContinueOnError: continueOnError,
 		}
@@ -351,20 +354,22 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 
 	switch args[0] {
 	case "rapido":
-		// Makefile `rapido`: one XeLaTeX pass (minor changes, no bibliography).
-		passes = []compiler.Pass{xelatex(false, texFile)}
+		// Makefile `rapido`: one TeX pass (minor changes, no bibliography).
+		passes = []compiler.Pass{texPass(false, texFile)}
 	case "borrador":
 		// Makefile `borrador`: two passes with \borrador defined (the preamble
 		// draws figures as empty boxes). Only works if the document checks it.
 		code := `\def\borrador{}\input{` + stem + `}`
-		passes = []compiler.Pass{xelatex(true, code), xelatex(false, code)}
+		passes = []compiler.Pass{texPass(true, code), texPass(false, code)}
 	case "completo":
-		// Makefile `pdf`: XeLaTeX → BibTeX → XeLaTeX → XeLaTeX.
+		// Makefile `pdf`: TeX → bibliography → TeX → TeX. biblatex
+		// uses Biber by default; an existing .bcf also identifies a Biber build.
+		bibliography := bibliographyTool(readPreamble(filepath.Join(dir, texFile)), fileExists(filepath.Join(dir, stem+".bcf")))
 		passes = []compiler.Pass{
-			xelatex(true, texFile),
-			{Tool: "bibtex", Args: []string{stem}},
-			xelatex(true, texFile),
-			xelatex(false, texFile),
+			texPass(true, texFile),
+			{Tool: bibliography, Args: []string{stem}},
+			texPass(true, texFile),
+			texPass(false, texFile),
 		}
 	case "solo":
 		if len(args) != 2 {
@@ -380,13 +385,19 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 		job := stem + "_" + chapterName(chapter)
 		code := `\def\SoloCapitulo{` + chapter + `}\input{` + stem + `}`
 		passes = []compiler.Pass{
-			xelatex(true, "-jobname="+job, code),
-			xelatex(false, "-jobname="+job, code),
+			texPass(true, "-jobname="+job, code),
+			texPass(false, "-jobname="+job, code),
 		}
 		updatesPreview = false
 		resultPDF = job + ".pdf"
 	default:
 		return "", usage("ci compile <rapido|borrador|completo|solo <capítulo>>")
+	}
+	if env.findBinary == nil {
+		env.findBinary = system.FindBinary
+	}
+	if err := requireTools(env.findBinary, passes); err != nil {
+		return "", err
 	}
 
 	if updatesPreview && env.BuildStarted != nil {
@@ -407,6 +418,133 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 		env.BuildFinished(time.Since(start), err, report)
 	}
 	return report, err
+}
+
+const defaultCompileEngine = "xelatex"
+
+// configuredEngine returns the effective compile.engine value. Config may be
+// unavailable during startup or supplied by an older caller, so the terminal
+// keeps the product default and never passes an unchecked value to os/exec.
+func configuredEngine(service ConfigService) string {
+	if service != nil {
+		for _, entry := range service.List() {
+			if entry.ID == config.CompileEngine {
+				if engine, ok := entry.Value.(string); ok && slices.Contains([]string{"xelatex", "pdflatex", "lualatex"}, engine) {
+					return engine
+				}
+				break
+			}
+		}
+	}
+	return defaultCompileEngine
+}
+
+// requireTools resolves every tool before the first pass. Otherwise a missing
+// bibliography program would be discovered only after TeX had changed .aux.
+func requireTools(find func(string) (string, bool), passes []compiler.Pass) error {
+	seen := make(map[string]bool)
+	for _, pass := range passes {
+		if seen[pass.Tool] {
+			continue
+		}
+		seen[pass.Tool] = true
+		if _, ok := find(pass.Tool); !ok {
+			return fmt.Errorf("%s no está instalado o no está en el PATH", pass.Tool)
+		}
+	}
+	return nil
+}
+
+type bibliographyBackend uint8
+
+const (
+	backendUnknown bibliographyBackend = iota
+	backendBibTeX
+	backendBiber
+)
+
+var usepackagePattern = regexp.MustCompile(`(?is)\\usepackage\s*(?:\[([^]]*)\])?\s*\{([^}]*)\}`)
+
+// bibliographyTool chooses the program for a complete build from the TeX
+// preamble. biblatex defaults to Biber; an explicit backend=bibtex wins over a
+// stale .bcf. With no decisive package declaration, .bcf is Biber's signal.
+func bibliographyTool(preamble string, hasBCF bool) string {
+	switch bibliographyBackendFromPreamble(preamble) {
+	case backendBibTeX:
+		return "bibtex"
+	case backendBiber:
+		return "biber"
+	default:
+		if hasBCF {
+			return "biber"
+		}
+		return "bibtex"
+	}
+}
+
+// bibliographyBackendFromPreamble is pure so package detection can be tested
+// without TeX. Comments are removed first; escaped percent signs stay intact.
+func bibliographyBackendFromPreamble(text string) bibliographyBackend {
+	preamble := stripTeXComments(text)
+	if i := strings.Index(preamble, `\begin{document}`); i >= 0 {
+		preamble = preamble[:i]
+	}
+	for _, match := range usepackagePattern.FindAllStringSubmatch(preamble, -1) {
+		packages := strings.Split(strings.ToLower(match[2]), ",")
+		for _, pkg := range packages {
+			if strings.TrimSpace(pkg) != "biblatex" {
+				continue
+			}
+			for _, option := range strings.Split(strings.ToLower(match[1]), ",") {
+				parts := strings.SplitN(option, "=", 2)
+				if len(parts) == 2 && strings.TrimSpace(parts[0]) == "backend" {
+					switch strings.TrimSpace(parts[1]) {
+					case "bibtex", "bibtex8":
+						return backendBibTeX
+					case "biber":
+						return backendBiber
+					}
+				}
+			}
+			return backendBiber
+		}
+	}
+	return backendUnknown
+}
+
+func stripTeXComments(text string) string {
+	var b strings.Builder
+	backslashes := 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == '%' && backslashes%2 == 0 {
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+			if i < len(text) {
+				b.WriteByte('\n')
+			}
+			backslashes = 0
+			continue
+		}
+		b.WriteByte(c)
+		if c == '\\' {
+			backslashes++
+		} else {
+			backslashes = 0
+		}
+	}
+	return b.String()
+}
+
+func readPreamble(path string) string {
+	data, _ := os.ReadFile(path)
+	return string(data)
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // chapterName mirrors the Makefile's `dirname $(CAP)`: the chapter folder

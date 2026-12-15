@@ -14,6 +14,32 @@ func TestCompileAutoIsOffByDefault(t *testing.T) {
 	}
 }
 
+func TestCompileEngineRegistry(t *testing.T) {
+	k, err := Lookup("engine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.ID != CompileEngine || k.Type != TypeEnum || k.Default != "xelatex" {
+		t.Fatalf("compile.engine = %+v", k)
+	}
+	if !slices.Equal(k.Values, []string{"xelatex", "pdflatex", "lualatex"}) {
+		t.Fatalf("values = %v", k.Values)
+	}
+	if !slices.Equal(k.Scopes, []Scope{ScopeUser, ScopeProject}) {
+		t.Fatalf("scopes = %v", k.Scopes)
+	}
+
+	// This is the same Entry consumed by `ci config get compile.engine`:
+	// enum values must remain present in its JSON contract.
+	data, err := json.Marshal((Layers{}).Resolve(k))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"values":["xelatex","pdflatex","lualatex"]`) {
+		t.Fatalf("entry does not expose enum values: %s", data)
+	}
+}
+
 func TestLayersPrecedence(t *testing.T) {
 	k, _ := Lookup(CompileAuto)
 	l := Layers{User: map[string]json.RawMessage{CompileAuto: Encode(true)}}

@@ -49,11 +49,25 @@ func CompileLaTeX(workdir string, filename string) (string, error) {
 // On success it returns a short message. On failure it returns the relevant
 // log (TeX errors first, then the output tail) and a non-nil error.
 func CompileLaTeXContext(parent context.Context, workdir string, filename string) (string, error) {
+	return compileLaTeXContext(parent, workdir, filename, system.FindBinary)
+}
+
+// compileLaTeXContext accepts the binary lookup so tests can prove a missing
+// engine is rejected before latexmk is launched.
+func compileLaTeXContext(parent context.Context, workdir string, filename string, findBinary func(string) (string, bool)) (string, error) {
 	if err := validateFilename(filename); err != nil {
 		return "", err
 	}
+	opts := CompileOptionsFrom(parent)
+	args, engine, err := latexmkArgs(filename, opts)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := findBinary(engine); !ok {
+		return "", fmt.Errorf("el motor %s no está instalado; instálalo o elige otro con `ci config set engine <motor>`", engine)
+	}
 
-	latexmk, ok := system.FindBinary("latexmk")
+	latexmk, ok := findBinary("latexmk")
 	if !ok {
 		return "", ErrLatexmkNotFound
 	}
@@ -64,7 +78,7 @@ func CompileLaTeXContext(parent context.Context, workdir string, filename string
 	ctx, cancel := context.WithTimeout(parent, compileTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, latexmk, latexmkArgs(filename, CompileOptionsFrom(parent))...)
+	cmd := exec.CommandContext(ctx, latexmk, args...)
 	cmd.Dir = workdir
 	// latexmk invokes xelatex/biber by name. A GUI app launched from Finder
 	// lacks /Library/TeX/texbin on PATH, so prepend the dir where latexmk lives.
@@ -215,6 +229,9 @@ func trimBlankEdges(block []string) []string {
 // in the context (WithCompileOptions), so the Scheduler and the
 // CompileFunc signatures stay the same.
 type CompileOptions struct {
+	// Engine is pdflatex, xelatex or lualatex. Empty keeps the historical
+	// xelatex default. Any other value is rejected before starting latexmk.
+	Engine string
 	// NoRC runs latexmk with -norc: the project's .latexmkrc/latexmkrc
 	// (Perl code) are not read, because the user does not trust them
 	// (docs/MAP.md §4.6, step 3). The user's own rc files are still read,
@@ -235,10 +252,26 @@ func CompileOptionsFrom(ctx context.Context) CompileOptions {
 	return opts
 }
 
-// latexmkArgs builds latexmk's command line for filename.
-func latexmkArgs(filename string, opts CompileOptions) []string {
+// latexmkArgs builds latexmk's command line and returns the engine binary.
+// Unknown engines are errors so configuration text can never become a flag.
+func latexmkArgs(filename string, opts CompileOptions) ([]string, string, error) {
+	engine := opts.Engine
+	if engine == "" {
+		engine = "xelatex"
+	}
+	flag := ""
+	switch engine {
+	case "pdflatex":
+		flag = "-pdf"
+	case "xelatex":
+		flag = "-xelatex"
+	case "lualatex":
+		flag = "-lualatex"
+	default:
+		return nil, "", fmt.Errorf("motor TeX desconocido: %q", engine)
+	}
 	args := LatexmkRCArgs(opts)
-	return append(args, "-xelatex", "-interaction=nonstopmode", "-halt-on-error", "-synctex=1", filename)
+	return append(args, flag, "-interaction=nonstopmode", "-halt-on-error", "-synctex=1", filename), engine, nil
 }
 
 // LatexmkRCArgs are the rc-related latexmk arguments for opts: nothing, or

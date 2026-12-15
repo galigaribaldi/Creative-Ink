@@ -1401,6 +1401,25 @@ func receiveNoRC(t *testing.T, seen <-chan bool) bool {
 	}
 }
 
+func TestCompileOptionsForUsesProjectEngineOverUser(t *testing.T) {
+	a, _ := newTestApp(t, okCompile)
+	folder, _ := a.workspace()
+	require.NoError(t, core.SaveProjectMeta(folder, core.ProjectMeta{
+		Config: map[string]json.RawMessage{config.CompileEngine: config.Encode("lualatex")},
+	}))
+	_, err := core.UpdateSettings(a.settingsPath, func(s *core.Settings) {
+		s.SetUserConfig(config.CompileEngine, config.Encode("pdflatex"))
+	})
+	require.NoError(t, err)
+
+	opts := a.compileOptionsFor(folder)
+	assert.Equal(t, "lualatex", opts.Engine)
+}
+
+func TestAppVersion(t *testing.T) {
+	assert.Equal(t, "1.0.0", AppVersion)
+}
+
 func TestUntrustedLatexmkrcCompilesWithNoRCAndNeverAutomatically(t *testing.T) {
 	seen := make(chan bool, 8)
 	a, events := newTestApp(t, noRCRecorder(seen)) // compile.auto is on here

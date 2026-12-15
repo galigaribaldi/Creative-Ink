@@ -44,6 +44,9 @@ const (
 
 // Key ids.
 const (
+	// CompileEngine selects the TeX engine used by latexmk. The empty value
+	// is never stored; xelatex is the product default.
+	CompileEngine = "compile.engine"
 	// CompileAuto: compile automatically after a pause in typing. Off by
 	// default (decision of 2026-11-08): heavy theses only compile with ⌘S,
 	// the Compilar button or `ci compile`.
@@ -71,6 +74,15 @@ type Key struct {
 }
 
 var registry = []Key{
+	{
+		ID:          CompileEngine,
+		Type:        TypeEnum,
+		Default:     "xelatex",
+		Scopes:      []Scope{ScopeUser, ScopeProject},
+		Description: "Motor TeX que usa latexmk para compilar",
+		Values:      []string{"xelatex", "pdflatex", "lualatex"},
+		Aliases:     []string{"engine"},
+	},
 	{
 		ID:          CompileAuto,
 		Type:        TypeBool,

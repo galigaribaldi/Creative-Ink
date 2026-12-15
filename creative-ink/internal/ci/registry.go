@@ -69,12 +69,12 @@ func init() {
 		{
 			Name:        "compile",
 			Usage:       "ci compile <rapido|borrador|completo|solo <capítulo>>",
-			Description: "Compilaciones manuales del documento (traducción del Makefile de la tesis)",
+			Description: "Compilaciones manuales con el motor de compile.engine (traducción del Makefile de la tesis)",
 			Subcommands: []Subcommand{
-				{"compile rapido", "Una pasada de XeLaTeX"},
-				{"compile borrador", `Sin imágenes (el preámbulo debe usar \borrador)`},
-				{"compile completo", "XeLaTeX → BibTeX → XeLaTeX → XeLaTeX"},
-				{"compile solo <capítulo>", `Un capítulo (\SoloCapitulo) → <doc>_<capítulo>.pdf`},
+				{"compile rapido", "Una pasada con el motor de compile.engine"},
+				{"compile borrador", `Dos pasadas con el motor de compile.engine, sin imágenes (requiere \borrador)`},
+				{"compile completo", "Motor de compile.engine → BibTeX/Biber → motor → motor"},
+				{"compile solo <capítulo>", `Dos pasadas con el motor de compile.engine (\SoloCapitulo) → <doc>_<capítulo>.pdf`},
 			},
 			Run: runCompile,
 		},

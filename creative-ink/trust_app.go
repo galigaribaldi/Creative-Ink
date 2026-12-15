@@ -7,6 +7,7 @@ import (
 
 	"creative-ink/internal/ci"
 	"creative-ink/internal/compiler"
+	"creative-ink/internal/config"
 	"creative-ink/internal/core"
 )
 
@@ -62,7 +63,10 @@ func (a *App) trustInfo() core.TrustInfo { return a.trustInfoFor(a.trustDir()) }
 func (a *App) compileOptionsFor(dir string) compiler.CompileOptions {
 	info := a.trustInfoFor(dir)
 	a.noteTrust(info, false)
-	return compiler.CompileOptions{NoRC: info.NeedsNoRC()}
+	return compiler.CompileOptions{
+		Engine: a.configLayers().String(config.CompileEngine),
+		NoRC:   info.NeedsNoRC(),
+	}
 }
 
 // noteTrust remembers the trust seen for a folder. It emits
