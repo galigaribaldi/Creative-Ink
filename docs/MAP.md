@@ -573,7 +573,7 @@ Lo escribe solo Creative-ink; Memorandum-tex lo lee, lo incorpora a su `docs/int
 
 | Id | Sprint | Solicitud | Estado |
 |----|--------|-----------|--------|
-| R1 | S1 | Gobierno: `.codex/tasks/` y `.codex/reports/` en su `.gitignore`; reglas entre repositorios en su `CLAUDE.md`/`AGENTS.md`; corregir su `CLAUDE.md` ("Creative-Ink compila siempre con `latexmk -xelatex`" → motor según `compile.engine`: `xelatex` por defecto, `pdflatex`, `lualatex`) | abierta |
+| R1 | S1 | Gobierno: `.codex/tasks/` y `.codex/reports/` en su `.gitignore`; reglas entre repositorios en su `CLAUDE.md`/`AGENTS.md`; corregir su `CLAUDE.md` ("Creative-Ink compila siempre con `latexmk -xelatex`" → motor según `compile.engine`: `xelatex` por defecto, `pdflatex`, `lualatex`) | entregada (`7c61961`) |
 | R2 | S1 | Bundle **sin** `.creative-ink-meta` (§12.5 #1): contrato B6/B7 y archivos permitidos, `bundle.Build`, `SafeExtract`, `bundles/cases.json`, fixtures. El archivo principal sale del manifiesto | abierta |
 | R3 | S1 | `compat`: estado `unknown` si la detección falla o está vacía (#8); fixture `requires.creativeInk: ">=2.0.0"` y test con `InkVersion: "1.0.0"` (#7) | abierta |
 | R4 | S1 | `SafeExtract` aplica V39 (`\write18`, minted, externalización de TikZ) a los `.tex`/`.sty`/`.cls` del bundle (#6) | abierta |
@@ -581,6 +581,111 @@ Lo escribe solo Creative-ink; Memorandum-tex lo lee, lo incorpora a su `docs/int
 | R6 | S1 | M2 paso 7: `client` con firma obligatoria en el oficial, verificación también desde la caché, **conservar el zip verificado** y una función que compruebe una carpeta extraída contra él (#2), `preview.pdf` aparte del bundle | abierta |
 | R7 | S1 | M2 paso 8: `cmd/inkt` (`validate`, `bundle`, `index`, `sign`, `keygen`) | abierta |
 | R8 | — | `DIR=` (#3) y `source.id` informativo (#5): sin cambio de código; solo no usar `DIR` como clave y documentarlo | abierta |
+| R9 | S2 | **Longitud de las rutas (Windows, conflicto 11):** un límite en el contrato para la ruta relativa de cada archivo del bundle (propuesta: ≤ 100 caracteres y ≤ 8 niveles), comprobado en `validate`/`inkt validate` y en `SafeExtract`, y `SafeExtract` (o una función aparte) que dé la **ruta relativa más larga** antes de extraer, para que Creative-ink rechace un destino que superaría `MAX_PATH` (260) con un error claro en lugar de una extracción a medias | abierta |
+| R10 | S2 | **Notas (solo documentación):** RQ-9 dice que `templates.sources` es una lista de `{url, publicKey?}`; en Creative-ink es una **lista de URLs** (`https://`, sin `#`) y en v1 los terceros son siempre "sin firma" (diseño C1). Alinear RQ-9 y el ejemplo de `client.Options`; dejar `PublicKeys` de un tercero para una clave futura (`templates.keys`). Creative-ink llama a `client.Get` siempre con `Params: nil` (la maestra no lleva `ink-params.tex`; lo escribe Creative-ink en la copia) | abierta |
+
+### Diseño del catálogo (C1, 2026-12-14; solo documentación, se implementa en C2–C4)
+Junta las decisiones 1–14 en un plan de código. Lo que no está en la API actual de Memorandum-tex está marcado con su `R<n>`.
+
+**1. Paquete `internal/integrations/catalog/`** (reglas de `internal/*`: sin Wails, todo con `context`, rutas y retrollamadas inyectadas por `App`). Es el único que importa `github.com/galigaribaldi/Memorandum-tex/tools/...`; ni `core` ni `ci` lo hacen. En `ci`, los comandos llegan por una retrollamada de `Env` (como `OpenTerminal`).
+```go
+type Service struct {
+    RepoRoot  string                 // <repo>
+    CacheDir  string                 // os.UserCacheDir()/creative-ink/catalog
+    Sources   func() []string        // templates.sources (capa del usuario), se lee en cada llamada
+    HTTP      *http.Client           // 30 s, http.ProxyFromEnvironment, UserAgent "creative-ink/<AppVersion>"
+    Env       func(ctx) compat.Env   // system.InstalledEngines ∩ HasFiles (kpsewhich) + AppVersion
+}
+List(ctx, ListOptions{Refresh, Category, Query}) (List, error)          // C2, sin bundles
+Info(ctx, ref) (Detail, error)                                          // C2: manifiesto + compat + estado local
+Download(ctx, ref, progress) (Master, error)                            // C3: a la maestra
+Preview(ctx, ref) (pdfPath string, err)                                 // C3 (P1)
+CreateProject(ctx, CreateRequest) (Created, *params.Error, error)       // C3: la única función de "crear"
+Update(ctx, ref, progress) / Remove(ctx, ref) / Masters() ([]Master)    // C4
+```
+- **`ref`**: `<id>` para el catálogo oficial y `<fuente>/<id>` para uno de terceros (así un tercero nunca puede hacerse pasar por una plantilla oficial con el mismo `id`).
+- **`<fuente>`** sale de la URL, nunca del catálogo (decisión 6): `Slugify(host + ruta sin "/index.json")`, en minúsculas (`https://fulano.github.io/plantillas/catalog/v1/index.json` → `fulano-github-io-plantillas-catalog-v1`). Dos URLs con la misma fuente se rechazan al añadirlas (`ci config add`).
+
+**2. Rutas**
+
+| Qué | Dónde | Notas |
+|-----|-------|-------|
+| Maestra oficial | `<repo>/plantillas-Memorandum-tex/<id>/` | Una versión (decisión 1). Nombre reservado del repositorio |
+| Maestra de terceros | `<repo>/plantillas-externas/<fuente>/<id>/` | Nombre reservado; aviso de plantilla externa |
+| Índice, manifiestos, firmas | `<CacheDir>/<fuente>/` | Por usuario; sirve para `list`/`info` sin conexión (`idx.Offline`, `FetchedAt`) |
+| Zip verificado | `<CacheDir>/<fuente>/zips/<id>-<versión>.zip` | Lo conserva `client` (R6); contra él se comprueba la maestra (decisión 10) |
+| `preview.pdf` | `<CacheDir>/<fuente>/previews/<id>-<versión>.pdf` | Verificado con el sha256 del manifiesto firmado |
+| Descarga o creación en curso | `<repo>/.creative-ink/importing/<op>/` + `<op>.lock` | Mismo patrón que importar: `cleanStaleImports` lo limpia si el bloqueo está libre |
+| Bloqueo por plantilla | `<repo>/.creative-ink/importing/tpl-<fuente>-<id>.lock` (`core.LockFile`) | En el repositorio, no en `<UserConfigDir>`: así también bloquea a otras cuentas en un repositorio compartido |
+
+- **Nombres reservados** (`plantillas-Memorandum-tex`, `plantillas-externas`), junto a `tmp-Workspaces` y `.creative-ink`: `ListProjects` no los lista, `newProjectDir` no los acepta, `OpenProject`, ⌘O, `CheckProjectFolder` y `drop:paths` rechazan la carpeta y lo que hay dentro (`ErrTemplateFolder`: "es una plantilla; crea un proyecto con `ci templates new`"). `RootDocumentFor` y el detector de colecciones no entran en ellas.
+- **Descargar e instalar una maestra:** `client.Get(Dest: importing/<op>/master, Params: nil)` → `os.Rename` a la ruta final. **Actualizar** (C4): la nueva se extrae al lado; se renombra la vieja a `importing/<op>/old`, la nueva a su sitio, y se borra la vieja. Un fallo entre los dos renombres deja la vieja en `old` y la siguiente apertura la devuelve a su sitio. En un repositorio compartido, si la maestra es de otra cuenta y no se puede renombrar (sticky bit), no se actualiza: los proyectos de este usuario se crean desde su zip verificado (decisión 10).
+
+**3. Origen en `.creative-ink-meta`** (`ProjectMeta.Template`, nuevo; lo escribe solo Creative-ink, R2):
+```json
+{ "version": 1, "mainFile": "main.tex",
+  "template": { "kind": "official|external", "source": "<fuente>", "sourceURL": "https://…", "id": "ensayo",
+                "version": "1.2.0", "createdAt": "2026-12-14T…Z" },
+  "config": { "compile.engine": "pdflatex" } }
+```
+- **Solo resta permisos, nunca los da.** `official` → `-no-shell-escape`; `external` → `-no-shell-escape` y no se compila fuera de la terminal. Borrar el campo a mano deja un proyecto normal (sin rc ni shell-escape, como cualquier otro), así que un repositorio clonado no gana nada falsificándolo.
+- `compile.engine` en la capa del proyecto = `build.defaultEngine` del manifiesto (RQ-10). Si no está instalado, se elige otro de `build.engines` que sí lo esté (y se avisa); si ninguno lo está, se deja el del manifiesto y `compat` ya mostró `missing-engine`.
+
+**4. Crear un proyecto (`CreateProject`, la misma función para `ci templates new` y el asistente)**
+1. **Plantilla:** la maestra local de `ref` (si no está descargada: error "Descarga primero: `ci templates get <ref>`"; el asistente ofrece "Descargar"). Se comprueba contra el zip verificado (R6); si no coincide o el zip falta, se extrae desde el zip (si también falta, error "vuelve a descargarla").
+2. **Parámetros:** las palabras sin `DIR=` (decisión 13) → `params.ParseAssignments` → `params.Resolve(m, Input{ProjectName: <nombre tal cual>})`. **El nombre llega sin `core.EscapeTeX`**: lo escapa `RenderInkParams` (conflicto 8; hoy lo demuestra `TestProjectNameIsEscapedOnlyOnce`). Los `*params.Error` se devuelven como resultado por campo, no como error.
+3. **Destino:** sin `DIR` → `<repo>/<Slugify(nombre)>/`; relativo → dentro de la carpeta abierta (`ResolveInFolder`); absoluto → `CheckProjectFolder`. Nunca dentro de las carpetas de plantillas, del repositorio reservado ni de una carpeta existente y no vacía (`ErrProjectExists`). Windows: rechazar si `destino + ruta más larga` > 259 (R9).
+4. **Copia:** `CopyTree` a una carpeta temporal **hermana del destino** (`.<nombre>.creating-<op>`, oculta y en el mismo volumen para que `os.Rename` sea atómico; en el repositorio, `importing/<op>/`), sin `{{TITULO}}` (las plantillas del catálogo usan `ink-params.tex`). Después, `ink-params.tex` con `O_EXCL` y el `.creative-ink-meta` propio, y al final `os.Rename`.
+5. **Abrir** con `setWorkspace` (bloqueo entre ventanas, ubicación): **sin compilar** (decisión 14) y con el aviso `template-created` (oficial) o `template-external` (terceros) de `core/location_messages.go`. Sin `.latexmkrc` (el contrato lo prohíbe): la carpeta es `trusted` y no hay banner.
+
+**5. Compilación según el origen** (en `compileOptionsFor(dir)`, que ya decide `-norc`):
+- `template.kind != ""` → `latexmk … -no-shell-escape` y, en `ci compile`, `-no-shell-escape` en cada pasada del motor. Es lo que manda aunque el usuario tenga `$shell_escape` en su `~/.latexmkrc` (latexmk aplica la opción de la línea de órdenes al final).
+- `external` → `RequestCompile('manual'|'auto')`, ⌘S y el botón Compilar no lanzan latexmk: `compile:finished` con `success: false` y el log "Las plantillas externas solo se compilan desde la Terminal CI: `ci compile rapido`" (decisión 9). `ci compile`, `ci clean` sí funcionan.
+
+**6. Red y fuentes**
+- La red **solo** se usa con una orden: `ci templates list|search|info --refresh`, `refresh`, `get`, `update`, `preview`, y los botones equivalentes del asistente. Arrancar la app, la pantalla de inicio y `list` sin `--refresh` usan la caché (si no hay caché, `list` dice "Sin índice local: `ci templates refresh`"). Nada en segundo plano.
+- Fuente oficial fija en la librería (`client.Official`, firma obligatoria). `templates.sources` (capa del usuario, lista de URLs) = terceros **sin firma** en v1 (R10). Las claves públicas de terceros quedan para una clave futura `templates.keys`.
+- `compat.Env`: `Engines` = `system.InstalledEngines()`, `HasFiles` = `system.HasFiles` (kpsewhich, 5 s), `InkVersion` = `AppVersion`. Si la detección falla, Creative-ink muestra "desconocido" aunque `compat` diga `ready` (hasta R3).
+
+**7. Comandos `ci templates`** (en `internal/ci/registry.go`; `ref` = `<id>` o `<fuente>/<id>`)
+
+| Comando | Fase | Red | Qué hace |
+|---------|------|-----|----------|
+| `ci templates list [--category <c>] [--refresh]` | C2 | con `--refresh` | Plantillas del catálogo con estado local (no descargada, descargada `v`, actualización `v→w`) y de compatibilidad (§7 de las notas); al final, las locales (repositorio y usuario) |
+| `ci templates search <texto> [--refresh]` | C2 | con `--refresh` | Nombre, descripción y etiquetas |
+| `ci templates info <ref> [--refresh]` | C2 | con `--refresh` | Manifiesto: parámetros (tipo, valores, por defecto), motores, bibliografía, licencia, requisitos y compatibilidad con lo que falta y el comando para instalarlo (que ejecuta el usuario) |
+| `ci templates refresh` | C2 | sí | Descarga el índice de cada fuente; resumen por fuente (fecha, firmada o no, errores) |
+| `ci templates get <ref>` | C3 | sí | Descarga a la maestra (progreso, Ctrl+C cancela). Si ya existe la misma versión, no hace nada |
+| `ci templates new <ref> <nombre> [DIR=<ruta>] [clave=valor …]` | C3 | no | `CreateProject` (§4) |
+| `ci templates preview <ref>` | C3 | si falta en la caché | El `preview.pdf` en la vista previa (`preview:show`) |
+| `ci templates update [<ref>\|--all]` | C4 | sí | Sustituye la maestra; los proyectos creados no cambian |
+| `ci templates remove <ref>` | C4 | no | Borra la maestra y su caché (solo de carpetas con origen de catálogo; nunca un proyecto) |
+| `ci templates sources` | C4 | no | Fuentes: oficial + `templates.sources`, con su `<fuente>`, firma y fecha del índice (añadir y quitar sigue siendo `ci config add\|remove templates.sources`) |
+
+- Opciones en inglés (`--category`, `--refresh`), como `--project`; la tabla del contrato (`--categoria`, conflicto 12) se ajusta aquí.
+- `get`, `update` y `preview` corren como un comando más de la terminal (uno a la vez, `ManualBuildTimeout` de 10 min, "Detener"), con la salida en el spool y progreso por `templates:progress`.
+
+**8. IPC previsto** (filas de §3 al implementarlo; C3)
+
+| Tipo | Nombre | Firma / payload |
+|------|--------|-----------------|
+| Binding | `ListCatalogTemplates` | `(refresh: boolean) → main.CatalogList` = `{ templates: { ref, id, source, kind: 'official'\|'external', name, description, category, tags, latest, local: { version, updateAvailable } \| null, compat: { status, missingEngines, missingFiles, hints } }[], sources: { source, url, signed, fetchedAt, offline, error }[] }` |
+| Binding | `GetTemplateInfo` | `(ref) → main.TemplateDetail` = lo anterior + `params: { key, type: 'bool'\|'enum'\|'string'\|'list', label, description, values?, default, required }[]`, `engines`, `defaultEngine`, `bibliography`, `license`, `hasPreview` |
+| Binding | `DownloadTemplate` | `(ref) → string` (id de operación): responde al instante; una a la vez (`ErrBusy`) |
+| Binding | `CancelTemplateDownload` | `() → void` |
+| Binding | `PreviewTemplate` | `(ref) → void`: muestra el PDF con `preview:show` (descarga y verifica si falta) |
+| Binding | `PickProjectLocation` | `() → main.PickedLocation` = `{ canceled, id, display, location: core.ProjectLocation }`: Go se queda la ruta bajo `id` (como `InspectImport`) |
+| Binding | `CreateProjectFromCatalog` | `({ ref, name, locationId, params: Record<string, string\|boolean\|string[]> }) → main.CreateResult` = `{ state: WorkspaceState \| null, fieldErrors: { key, code, message }[] }`; los errores de los parámetros son un resultado, no un rechazo |
+| Evento | `templates:progress` | `{ op, ref, done, total }`, como mucho 4 por segundo |
+| Evento | `templates:finished` | `{ op, ref, success, canceled, error, version }` |
+| Evento | `templates:changed` | `{}`: cambió una maestra (descarga, actualización, borrado, también desde la terminal u otra ventana vía fsnotify en la raíz del repositorio); la pantalla de inicio y el asistente vuelven a pedir la lista |
+
+- `GetStartScreen.templates[]` (`core.TemplateInfo`) suma `source: 'catalog'\|'external'`, `ref`, `version` y `description` (de `template.json`, RQ-12). El botón "Nuevo proyecto" con una de ellas abre el asistente en el paso 2; las del repositorio y del usuario siguen con `CreateProjectFromTemplate`.
+- La UI nunca valida parámetros ni construye rutas: el formulario sale de `params[]` y lo que vuelve en `fieldErrors` se pinta junto al campo.
+
+**9. Tests (sin red)**: `catalogtest.NewServer(t)` (R5) con `httptest` para `List`/`Info`/`Download`/firma/sin conexión; fixtures para `CreateProject` (nombre con `&`/`_`/`%`, `DIR=` relativo/absoluto/reservado, destino existente, cancelación a mitad, maestra alterada → desde el zip); `compileOptionsFor` con cada `template.kind`; los nombres reservados en `ListProjects`/`OpenProject`/`CheckProjectFolder`; `GOOS=windows vet` y la ruta larga (R9). Los tests que importan la librería llevan `//go:build memorandum` hasta que `go.mod` la requiera (S4, publicación).
+
+**10. Abierto (no bloquea C2), para C3:** el texto exacto de los avisos `template-created` y `template-external` (se proponen al escribirlos) y si `ci templates new` debe descargar la plantilla si falta (propuesta: **no**, para que la red siempre sea explícita).
 
 ### Asistente "Nuevo proyecto" (diseño, C3)
 Modal de 4 pasos, siempre con "Atrás" y Escape; el paso 4 es el único que escribe en disco.
