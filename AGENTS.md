@@ -25,6 +25,10 @@ También lo bloquea `.codex/rules/default.rules`, pero respétalo aunque una reg
 - **Borrar por shell** (`rm`, `rmdir`…). Si un archivo sobra, quítalo con un parche y dilo en el informe.
 - **No edites** `frontend/wailsjs/` (lo genera Wails), `go.mod`/`go.sum`, `package.json`/`package-lock.json`,
   `.claude/`, `.codex/` ni `CLAUDE.md`. Si hace falta una dependencia nueva, pídela en el informe.
+- **Otros repositorios:** nunca escribas en `../Memorandum-tex` ni en `../Memorandum-tex-pin` (el commit fijo que usa
+  `go.work`). Si Creative-ink necesita algo de allí, dilo en el informe: Claude lo apunta en el buzón de
+  `docs/MAP.md` §4.8 ("Buzón: solicitudes a Memorandum-tex"). Reglas completas: `CLAUDE.md`, "Trabajo entre
+  repositorios y sprints".
 
 ## Permitido para verificar (desde `creative-ink/`)
 `go build ./...`, `go vet ./...`, `go test ./...` (con `-race` si tocas concurrencia), `gofmt -l .`,
