@@ -107,8 +107,6 @@ export const ui = $state({
   editorMode: readMode(),
   /** The mode menu of the ActionBar is open. */
   modeMenuOpen: false,
-  /** The terminals' location banner was hidden (until another folder opens). */
-  locationBannerHidden: false,
   /**
    * Explorer: the name field of a new file or folder (in `parent`), and the
    * right-click menu that opens it. @type {{ kind: 'file' | 'folder', parent: string } | null}

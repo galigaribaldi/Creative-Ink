@@ -3,12 +3,18 @@
   import { ListTerminalCommands } from '../../wailsjs/go/main/App.js'
   import { CI_COMMANDS, cancelCommand, commandHistory, runCommand, terminal, toggleFullOutput } from '../lib/terminal.svelte.js'
   import { baseName, workspace } from '../lib/workspace.svelte.js'
+  import NoticeList from './NoticeList.svelte'
 
   // Terminal CI (docs/MAP.md §4.3.6): Creative-ink's internal `ci` commands,
   // typed without the `ci` prefix. The user's shell is the "Terminal" tab
   // (ShellPanel, a real PTY); this panel never runs shell lines.
   /** @type {{ active: boolean }} */
   let { active } = $props()
+
+  // Both words clear the view on every system; the hint names the usual one.
+  const CLEAR_WORD = navigator.platform.toUpperCase().startsWith('WIN') ? 'cls' : 'clear'
+  /** Past this size the output is shown as plain text (no per-line spans). */
+  const MAX_STYLED_CHARS = 64 * 1024
 
   /** @type {HTMLInputElement} */
   let input
@@ -226,7 +232,27 @@
     if (entry.timedOut) return { text: 'detenido: superó el límite de tiempo', kind: 'warn' }
     if (entry.canceled) return { text: `cancelado · ${seconds}`, kind: 'warn' }
     if (entry.exitCode !== 0) return { text: `código ${entry.exitCode} · ${seconds}`, kind: 'bad' }
-    return { text: seconds, kind: 'ok' }
+    return { text: `✓ ${seconds}`, kind: 'ok' }
+  }
+
+  /**
+   * The output split into lines with a kind, so passes, results and errors
+   * stand out. Only by the line's first character (Go's own markers): the
+   * text is always rendered as text, never as HTML.
+   * @param {string} text
+   * @returns {{ kind: string, text: string }[]}
+   */
+  function styledLines(text) {
+    return text.replace(/\n$/, '').split('\n').map((line) => {
+      const head = line.trimStart()
+      let kind = ''
+      if (head.startsWith('▶')) kind = 'step'
+      else if (head.startsWith('✗') || head.startsWith('! ')) kind = 'bad'
+      else if (head.startsWith('⚠')) kind = 'warn'
+      else if (head.startsWith('✓') || head.startsWith('→')) kind = 'done'
+      else if (head.startsWith('ci ')) kind = 'syntax'
+      return { kind, text: line }
+    })
   }
 </script>
 
@@ -248,21 +274,35 @@
     {/if}
     {#each entries as entry (entry.id)}
       {#if entry.kind === 'notice' && entry.notice}
-        <!-- Where the folder just opened lives (Go's default messages). -->
-        <div class="entry notice-line notice-{entry.notice.level}" role="note">
-          <div class="notice-title">{entry.notice.level === 'warning' ? '⚠' : 'ℹ'} {entry.notice.title}</div>
-          <div class="notice-text">{entry.notice.text}</div>
-          {#if entry.notice.steps?.length}<pre>{entry.notice.steps.join('\n')}</pre>{/if}
+        <!-- Where the folder just opened lives (Go's default messages): an
+             entry of the history, so `clear` removes it like any output. -->
+        <div class="entry notice-entry notice-{entry.notice.level}" role="note">
+          <NoticeList notices={[entry.notice]} />
+          <div class="notice-hint">
+            Escribe <code>{CLEAR_WORD}</code> para quitar este aviso · <code>status</code> lo vuelve a mostrar
+          </div>
         </div>
       {:else}
       {@const info = entry.status === 'running' ? null : summary(entry)}
-      <div class="entry">
+      <div class="entry run run-{info?.kind ?? 'running'}">
         <!-- The same prompt as the input: every run is easy to spot. -->
         <div class="command">
           <span class="ci-prompt" aria-hidden="true">CI ❯</span>
-          {entry.display}
+          <span class="cmd-text">{entry.display}</span>
+          {#if info}
+            <span class="status status-{info.kind}">{info.text}</span>
+          {:else}
+            <span class="status status-running">Ejecutando…</span>
+          {/if}
         </div>
-        {#if entry.output}<pre>{entry.output}</pre>{/if}
+        {#if entry.output}
+          {#if entry.output.length > MAX_STYLED_CHARS}
+            <pre>{entry.output}</pre>
+          {:else}
+            <pre>{#each styledLines(entry.output) as line, i (i)}<span class="line line-{line.kind}">{line.text}</span>
+{/each}</pre>
+          {/if}
+        {/if}
         {#if entry.status === 'running' && entry.progress && !entry.progress.done}
           {@const p = progressInfo(entry.progress)}
           <div class="progress" role="status">
@@ -277,18 +317,13 @@
           <pre class="full">{entry.full.text}</pre>
           {#if entry.full.error}<div class="meta meta-bad">{entry.full.error}</div>{/if}
         {/if}
-        <div class="meta-row">
-          {#if info}
-            <span class="meta meta-{info.kind}">{info.text}</span>
-          {:else}
-            <span class="meta meta-running">Ejecutando…</span>
-          {/if}
-          {#if entry.runId}
+        {#if entry.runId}
+          <div class="meta-row">
             <button class="link" onclick={() => toggleFullOutput(entry)}>
               {entry.full.open ? 'Ocultar salida completa' : 'Salida completa'}
             </button>
-          {/if}
-        </div>
+          </div>
+        {/if}
       </div>
       {/if}
     {/each}
@@ -365,36 +400,116 @@
   }
 
   .entry + .entry {
-    margin-top: 0.5rem;
+    margin-top: 0.6rem;
+  }
+
+  /* Every run is a block: a quiet card on the editor surface with a 2px
+     mark on the left, neutral while running or when it went well, and the
+     warning or danger colour when it did not (A1 rule 4). */
+  .run {
+    padding: 0.35rem 0.6rem 0.4rem;
+    border-left: 2px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-hover);
+    line-height: 1.5;
+    transition: border-color var(--transition);
+  }
+
+  .run-warn {
+    border-left-color: var(--warning);
+  }
+
+  .run-bad {
+    border-left-color: var(--danger);
   }
 
   .command {
-    color: var(--text-primary);
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
   }
 
-  /* Location notices in the history: light (info) or strong (warning). */
-  .notice-line {
-    padding: 0.25rem 0 0.25rem 0.6rem;
-    border-left: 2px solid var(--border-strong);
+  .cmd-text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  .status {
+    flex-shrink: 0;
     font-family: var(--font-ui);
     font-size: var(--text-xs);
-    line-height: 1.45;
+    white-space: nowrap;
+  }
+
+  .status-ok {
     color: var(--text-muted);
   }
 
-  .notice-line.notice-warning {
+  .status-running {
+    color: var(--text-secondary);
+  }
+
+  .status-warn {
+    color: var(--warning);
+  }
+
+  .status-bad {
+    color: var(--danger);
+  }
+
+  /* Output lines by Go's markers: passes and results read first, errors in
+     danger, warnings in warning, the rest secondary. */
+  .line-step,
+  .line-done {
+    color: var(--text-primary);
+  }
+
+  .line-step {
+    font-weight: 500;
+  }
+
+  .line-bad {
+    color: var(--danger);
+  }
+
+  .line-warn {
+    color: var(--warning);
+  }
+
+  .line-syntax {
+    color: var(--text-primary);
+  }
+
+  /* Location notices: an entry of the history, removed with `clear`. */
+  .notice-entry {
+    padding: 0.4rem 0.6rem;
+    color: var(--text-secondary);
+    font-family: var(--font-ui);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    border-left: 2px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-hover);
+  }
+
+  .notice-entry.notice-warning {
     border-left-color: var(--warning);
     background: var(--warning-soft);
-    color: var(--text-secondary);
   }
 
-  .notice-title {
-    font-weight: 600;
-    color: var(--text-secondary);
+  /* Aligned with the notice text, after NoticeList's 14px icon. */
+  .notice-hint {
+    margin: 0.3rem 0 0 calc(14px + 0.45rem);
+    color: var(--text-muted);
   }
 
-  .notice-warning .notice-title {
-    color: var(--warning);
+  .notice-hint code {
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
   }
 
   /* The Terminal CI's own prompt (A2, accent rule 4): sets it apart from
@@ -568,18 +683,6 @@
     padding: 0.3rem 0.5rem;
     border-left: 2px solid var(--border-strong);
     color: var(--text-muted);
-  }
-
-  .meta-ok {
-    color: var(--text-muted);
-  }
-
-  .meta-running {
-    color: var(--text-secondary);
-  }
-
-  .meta-warn {
-    color: var(--warning);
   }
 
   .meta-bad {

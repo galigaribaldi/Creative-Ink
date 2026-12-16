@@ -13,7 +13,6 @@
   import { terminal } from '../lib/terminal.svelte.js'
   import { closeBottomPanel, resetLayoutRatio, setLayoutRatio, toggleBottomSideBySide, ui } from '../lib/ui.svelte.js'
   import CompileLog from './CompileLog.svelte'
-  import LocationBanner from './LocationBanner.svelte'
   import ShellPanel from './ShellPanel.svelte'
   import Splitter from './Splitter.svelte'
   import TerminalPanel from './TerminalPanel.svelte'
@@ -132,7 +131,6 @@
     class="content terms-wrap"
     hidden={!showTerms}
   >
-    <LocationBanner />
     <div class="terms" bind:this={termsEl}>
       <div class="term" class:hidden={!ciShown} style={rect(ciShown, 'left')}>
         <TerminalPanel active={ui.bottomPanelOpen && ciShown} />

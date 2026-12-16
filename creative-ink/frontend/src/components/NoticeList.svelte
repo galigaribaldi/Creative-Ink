@@ -1,10 +1,10 @@
 <script>
   // Go's default messages (core.LocationNotice): light (info) or strong
-  // (warning). Shared by the terminals' location banner and the import
+  // (warning). Shared by the Terminal CI history and the import
   // summary, so both look and read the same. Only shows them.
 
   /**
-   * folded: one line of text per notice and no steps (the banner).
+   * folded: one line of text per notice and no steps.
    * @type {{ notices: import('../lib/workspace.svelte.js').LocationNotice[], folded?: boolean }}
    */
   let { notices, folded = false } = $props()
