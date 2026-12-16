@@ -69,6 +69,10 @@ type Pass struct {
 	// ContinueOnError mirrors `|| true` in a Makefile: a failure is reported
 	// but the sequence goes on (e.g. the first XeLaTeX pass before BibTeX).
 	ContinueOnError bool
+	// ResolveTool, if set, picks the tool just before the pass runs, from what
+	// the previous passes wrote (e.g. BibTeX or Biber after the first TeX
+	// pass). An empty result keeps Tool.
+	ResolveTool func() string
 }
 
 // RunPasses runs passes in workdir, in order, while holding the compile
@@ -92,6 +96,11 @@ func RunPasses(ctx context.Context, workdir string, passes []Pass, after func() 
 	var report strings.Builder
 	finish := func(failed bool) { progress.finish(failed) }
 	for i, p := range passes {
+		if p.ResolveTool != nil {
+			if tool := p.ResolveTool(); tool != "" {
+				p.Tool = tool
+			}
+		}
 		bin, err := resolveTool(p.Tool)
 		if err != nil {
 			finish(true)

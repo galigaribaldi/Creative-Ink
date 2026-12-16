@@ -364,10 +364,17 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 	case "completo":
 		// Makefile `pdf`: TeX → bibliography → TeX → TeX. biblatex
 		// uses Biber by default; an existing .bcf also identifies a Biber build.
-		bibliography := bibliographyTool(readPreamble(filepath.Join(dir, texFile)), fileExists(filepath.Join(dir, stem+".bcf")))
+		// The guess (from the main file and an old .bcf) only serves
+		// requireTools; the real choice is made after the first pass, which
+		// also sees a preamble loaded with \input.
+		preamble := readPreamble(filepath.Join(dir, texFile))
+		before := modTime(filepath.Join(dir, stem+".bcf"))
+		bibliography := bibliographyTool(preamble, fileExists(filepath.Join(dir, stem+".bcf")))
 		passes = []compiler.Pass{
 			texPass(true, texFile),
-			{Tool: bibliography, Args: []string{stem}},
+			{Tool: bibliography, Args: []string{stem}, ResolveTool: func() string {
+				return bibliographyToolAfterPass(preamble, filepath.Join(dir, stem), before)
+			}},
 			texPass(true, texFile),
 			texPass(false, texFile),
 		}
@@ -480,6 +487,38 @@ func bibliographyTool(preamble string, hasBCF bool) string {
 		}
 		return "bibtex"
 	}
+}
+
+// bibliographyToolAfterPass chooses the program once the first TeX pass ran:
+// a decisive main preamble still wins; otherwise \bibdata in <base>.aux means
+// BibTeX (classic bibliographies and biblatex with backend=bibtex), and a .bcf
+// that the first pass created or rewrote (its ModTime differs from before, the
+// value read before the build; zero if it did not exist) means Biber. A stale
+// .bcf no longer counts. Comparing with the previous ModTime instead of the
+// clock also works on file systems with a coarse timestamp (FAT, HFS+: 1 s).
+func bibliographyToolAfterPass(preamble, base string, before time.Time) string {
+	switch bibliographyBackendFromPreamble(preamble) {
+	case backendBibTeX:
+		return "bibtex"
+	case backendBiber:
+		return "biber"
+	}
+	if aux, err := os.ReadFile(base + ".aux"); err == nil && strings.Contains(string(aux), `\bibdata{`) {
+		return "bibtex"
+	}
+	if info, err := os.Stat(base + ".bcf"); err == nil && (before.IsZero() || !info.ModTime().Equal(before)) {
+		return "biber"
+	}
+	return "bibtex"
+}
+
+// modTime is the ModTime of path, or the zero time if it cannot be read.
+func modTime(path string) time.Time {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 // bibliographyBackendFromPreamble is pure so package detection can be tested

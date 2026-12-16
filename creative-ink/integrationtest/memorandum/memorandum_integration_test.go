@@ -1,5 +1,3 @@
-//go:build memorandum
-
 package memorandum_test
 
 import (

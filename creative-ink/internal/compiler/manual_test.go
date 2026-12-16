@@ -146,3 +146,21 @@ func TestPagesFromLog(t *testing.T) {
 		t.Fatalf("pages = %d", got)
 	}
 }
+
+// ResolveTool is evaluated after the previous passes ran, so it sees what they
+// wrote (the .bcf that decides between BibTeX and Biber in ci compile completo).
+func TestRunPassesResolveToolAfterPreviousPass(t *testing.T) {
+	dir := t.TempDir()
+	report, err := RunPasses(context.Background(), dir, []Pass{
+		{Tool: "/bin/sh", Args: []string{"-c", "touch marker"}},
+		{Tool: "no-existe-creative-ink", Args: []string{"-c", "echo segunda"}, ResolveTool: func() string {
+			if _, err := os.Stat(dir + "/marker"); err == nil {
+				return "/bin/sh"
+			}
+			return ""
+		}},
+	}, nil, BuildOutput{})
+	if err != nil || !strings.Contains(report, "segunda") {
+		t.Fatalf("err = %v\n%s", err, report)
+	}
+}

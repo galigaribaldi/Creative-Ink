@@ -462,3 +462,33 @@ func TestCleanAllHonoursTheTrust(t *testing.T) {
 	require.Len(t, r.passes, 1)
 	assert.Equal(t, []string{"-norc", "-C", "tesis.tex"}, r.passes[0].Args)
 }
+
+func TestBibliographyToolAfterPass(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "main")
+	old := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	write := func(name, body string, mod time.Time) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+		require.NoError(t, os.Chtimes(p, mod, mod))
+	}
+
+	// biblatex loaded from \input{preambulo}: the main preamble says nothing,
+	// there was no .bcf and the first pass wrote one → Biber (S1 review finding).
+	write("main.bcf", "<bcf/>", old.Add(time.Hour))
+	assert.Equal(t, "biber", bibliographyToolAfterPass(`\documentclass{article}\input{preambulo}`, base, time.Time{}))
+
+	// The first pass rewrote an existing .bcf → Biber.
+	assert.Equal(t, "biber", bibliographyToolAfterPass("", base, old))
+
+	// The .bcf is the same as before the build (stale) → it no longer counts.
+	assert.Equal(t, "bibtex", bibliographyToolAfterPass("", base, old.Add(time.Hour)))
+
+	// \bibdata in the .aux means BibTeX, even next to a fresh .bcf.
+	write("main.aux", `\bibstyle{plain}\bibdata{refs}`, old.Add(time.Hour))
+	assert.Equal(t, "bibtex", bibliographyToolAfterPass("", base, time.Time{}))
+
+	// A decisive main preamble still wins.
+	assert.Equal(t, "biber", bibliographyToolAfterPass(`\usepackage[backend=biber]{biblatex}`, base, time.Time{}))
+}
