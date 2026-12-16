@@ -834,6 +834,79 @@ export namespace main {
 
 }
 
+export namespace shell {
+	
+	export class Palette {
+	    background: string;
+	    foreground: string;
+	    cursor: string;
+	    selection: string;
+	    ansi: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Palette(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.background = source["background"];
+	        this.foreground = source["foreground"];
+	        this.cursor = source["cursor"];
+	        this.selection = source["selection"];
+	        this.ansi = source["ansi"];
+	    }
+	}
+	export class Appearance {
+	    source: string;
+	    profile: string;
+	    fontFamily: string;
+	    fontSize: number;
+	    lineHeight: number;
+	    cursorStyle: string;
+	    cursorBlink: boolean;
+	    light: Palette;
+	    dark: Palette;
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Appearance(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source = source["source"];
+	        this.profile = source["profile"];
+	        this.fontFamily = source["fontFamily"];
+	        this.fontSize = source["fontSize"];
+	        this.lineHeight = source["lineHeight"];
+	        this.cursorStyle = source["cursorStyle"];
+	        this.cursorBlink = source["cursorBlink"];
+	        this.light = this.convertValues(source["light"], Palette);
+	        this.dark = this.convertValues(source["dark"], Palette);
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace system {
 	
 	export class RepositoryOption {

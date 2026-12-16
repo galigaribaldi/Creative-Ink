@@ -2,7 +2,7 @@
 // It lives only in the frontend and is never sent to Go.
 
 /** @typedef {'explorer' | 'search'} SidebarTool */
-/** @typedef {'problems' | 'terminal' | 'shell'} BottomTab  'terminal' = Terminal CI */
+/** @typedef {'problems' | 'terminal' | 'shell'} BottomTab  'terminal' = Terminal CI, 'shell' = Terminal (PTY) */
 /** @typedef {import('./layout.js').PaneId} EditorPane  'p1'…'p4' (panes.svelte.js) */
 /** @typedef {'pdf' | 'minimal' | 'multi'} EditorMode */
 
@@ -14,6 +14,8 @@
 const PREFS = {
   editorRatio: { key: 'creative-ink.editorRatio', min: 0.25, max: 0.8, def: 0.5 },
   bottomRatio: { key: 'creative-ink.bottomRatio', min: 0.15, max: 0.75, def: 0.35 },
+  /** Side by side: share of the bottom panel's width for the Terminal CI. */
+  bottomSplitRatio: { key: 'creative-ink.bottomSplitRatio', min: 0.2, max: 0.8, def: 0.4 },
   zoom: { key: 'creative-ink.zoom', min: 0.7, max: 2, def: 1 }
 }
 export const ZOOM_STEP = 0.1
@@ -67,7 +69,7 @@ export const ui = $state({
   /** Explorer folders the user expanded or collapsed, by absolute path. */
   /** @type {Record<string, boolean>} */
   expandedDirs: {},
-  /** Bottom panel under the editor: "Errores LaTeX" | "Terminal CI" | "Shell". */
+  /** Bottom panel under the editor: "Errores LaTeX" | "Terminal CI" | "Terminal". */
   bottomPanelOpen: false,
   /** @type {BottomTab} */
   bottomTab: 'problems',
@@ -80,6 +82,10 @@ export const ui = $state({
   editorRatio: readPref('editorRatio'),
   /** Share of the editor column's height for the bottom panel. */
   bottomRatio: readPref('bottomRatio'),
+  /** Terminal CI and Terminal side by side in the bottom panel (one tab, a divider). */
+  bottomSideBySide: readFlag('creative-ink.bottomSideBySide', 'false') === 'true',
+  /** Side by side: share of the width for the Terminal CI (left). */
+  bottomSplitRatio: readPref('bottomSplitRatio'),
   /** The PDF preview is shown (it stays mounted when hidden: same PDF and page). */
   previewVisible: readFlag('creative-ink.previewVisible', 'true') !== 'false',
   /** @type {'left' | 'right'} */
@@ -132,7 +138,7 @@ export function showToast(text, level = 'info') {
 
 /**
  * Sets a layout ratio (clamped); with persist, it is remembered.
- * @param {'editorRatio' | 'bottomRatio'} name
+ * @param {'editorRatio' | 'bottomRatio' | 'bottomSplitRatio'} name
  * @param {number} ratio
  * @param {boolean} [persist]
  */
@@ -143,7 +149,7 @@ export function setLayoutRatio(name, ratio, persist = false) {
 }
 
 /** Restores a layout ratio to its default (double click on a divider). */
-export function resetLayoutRatio(/** @type {'editorRatio' | 'bottomRatio'} */ name) {
+export function resetLayoutRatio(/** @type {'editorRatio' | 'bottomRatio' | 'bottomSplitRatio'} */ name) {
   setLayoutRatio(name, PREFS[name].def, true)
 }
 
@@ -228,6 +234,36 @@ export function toggleBottomTab(tab) {
     ui.bottomPanelOpen = true
   }
   ui.bottomAutoOpened = false // the user is in control now
+}
+
+/** Terminal tab shown last, reopened by toggleTerminals. @type {'terminal' | 'shell'} */
+let lastTerminalTab = 'terminal'
+
+/**
+ * Ctrl+` / ⌘J and the action bar: show the terminals (the one seen last, or
+ * both side by side) or close the panel if a terminal is already visible.
+ */
+export function toggleTerminals() {
+  const onTerminal = ui.bottomTab === 'terminal' || ui.bottomTab === 'shell'
+  if (onTerminal) lastTerminalTab = /** @type {'terminal' | 'shell'} */ (ui.bottomTab)
+  if (ui.editorMode !== 'pdf' && ui.bottomPanelOpen && onTerminal) {
+    ui.bottomPanelOpen = false
+    ui.bottomAutoOpened = false
+    return
+  }
+  toggleBottomTab(lastTerminalTab) // never visible here: it only opens
+}
+
+/**
+ * Terminal CI | Terminal side by side, or one per tab. Side by side, both
+ * tabs show the pair; leaving it keeps the tab that was shown.
+ */
+export function toggleBottomSideBySide() {
+  ui.bottomSideBySide = !ui.bottomSideBySide
+  writePref('creative-ink.bottomSideBySide', String(ui.bottomSideBySide))
+  if (ui.bottomSideBySide && ui.bottomTab === 'problems') ui.bottomTab = 'terminal'
+  ui.bottomPanelOpen = true
+  ui.bottomAutoOpened = false
 }
 
 export function closeBottomPanel() {

@@ -1,18 +1,14 @@
 <script>
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { ListTerminalCommands } from '../../wailsjs/go/main/App.js'
-  import { openSystemTerminal } from '../lib/actions.js'
-  import LocationBanner from './LocationBanner.svelte'
   import { CI_COMMANDS, cancelCommand, commandHistory, runCommand, terminal, toggleFullOutput } from '../lib/terminal.svelte.js'
   import { baseName, workspace } from '../lib/workspace.svelte.js'
 
-  /**
-   * context 'ci' (Terminal CI: the `ci` prefix is implied) or 'shell' (the
-   * system shell, as typed). One instance per bottom-panel tab.
-   * @type {{ active: boolean, context: import('../lib/terminal.svelte.js').TerminalContext }}
-   */
-  let { active, context } = $props()
-  const isCI = untrack(() => context) === 'ci' // a panel never changes context
+  // Terminal CI (docs/MAP.md §4.3.6): Creative-ink's internal `ci` commands,
+  // typed without the `ci` prefix. The user's shell is the "Terminal" tab
+  // (ShellPanel, a real PTY); this panel never runs shell lines.
+  /** @type {{ active: boolean }} */
+  let { active } = $props()
 
   /** @type {HTMLInputElement} */
   let input
@@ -24,17 +20,7 @@
   let draft = ''
 
   let folderName = $derived(baseName(workspace.currentFolderPath) || 'sin carpeta')
-  // Only this context's runs; the history is kept apart too.
-  let entries = $derived(terminal.entries.filter((e) => e.context === context))
-  // `ci` works without a project (help, config); the shell needs a folder.
-  let disabled = $derived(!isCI && !workspace.currentFolderPath)
-  let busyElsewhere = $derived(terminal.running && terminal.runningContext !== context)
-
-  // Shell: the OS's own terminal, for what this one cannot do (sudo, prompts).
-  let nativeError = $state('')
-  async function openNative() {
-    nativeError = await openSystemTerminal()
-  }
+  let entries = $derived(terminal.entries)
 
   // ── Terminal CI completion, from Go's `ci` registry ─────────────────────
   /** @typedef {{ completion: string, syntax: string, description: string }} Completion */
@@ -58,7 +44,6 @@
   }
 
   onMount(async () => {
-    if (!isCI) return
     try {
       const registry = await ListTerminalCommands()
       const list = registry.flatMap((cmd) =>
@@ -81,7 +66,7 @@
 
   /** Completions that extend what is typed (case-insensitive), without duplicates. */
   let matches = $derived.by(() => {
-    if (!isCI || !typedCommand || typedCommand !== typedCommand.trimStart()) return []
+    if (!typedCommand || typedCommand !== typedCommand.trimStart()) return []
     const typed = typedCommand.toLowerCase()
     const seen = new Set()
     return completions.filter((c) => {
@@ -149,12 +134,8 @@
 
   let placeholder = $derived(
     terminal.running
-      ? busyElsewhere
-        ? `Hay un comando en ${terminal.runningContext === 'ci' ? 'la Terminal CI' : 'la Shell'}: espera o detenlo`
-        : 'Ejecutando… (Ctrl+C para cancelar)'
-      : isCI
-        ? "Escribe 'help' o un comando de LaTeX sin 'ci': compile completo, clean all, trust status… (Tab completa)"
-        : 'Comando de la shell del sistema, en la carpeta del proyecto…'
+      ? 'Ejecutando… (Ctrl+C para cancelar)'
+      : "Escribe 'help' o un comando de LaTeX sin 'ci': compile completo, clean all, trust status… (Tab completa)"
   )
 
   // Focus the input whenever the tab is shown.
@@ -183,8 +164,8 @@
       value = ''
       historyIndex = -1
       closeMenu()
-      void runCommand(command, context)
-    } else if (event.key === 'Tab' && !event.shiftKey && isCI) {
+      void runCommand(command)
+    } else if (event.key === 'Tab' && !event.shiftKey) {
       // A terminal keeps Tab (as in VS Code): it never moves the focus away.
       event.preventDefault()
       complete()
@@ -205,7 +186,7 @@
 
   /** @param {-1 | 1} step */
   function browseHistory(step) {
-    const history = commandHistory(context)
+    const history = commandHistory()
     if (!history.length) return
     if (historyIndex === -1) {
       if (step === 1) return
@@ -242,7 +223,7 @@
   function summary(entry) {
     const seconds = `${(entry.durationMs / 1000).toFixed(1)} s`
     if (entry.status === 'error') return { text: 'no se pudo ejecutar', kind: 'bad' }
-    if (entry.timedOut) return { text: `detenido: superó 30 s`, kind: 'warn' }
+    if (entry.timedOut) return { text: 'detenido: superó el límite de tiempo', kind: 'warn' }
     if (entry.canceled) return { text: `cancelado · ${seconds}`, kind: 'warn' }
     if (entry.exitCode !== 0) return { text: `código ${entry.exitCode} · ${seconds}`, kind: 'bad' }
     return { text: seconds, kind: 'ok' }
@@ -255,24 +236,15 @@
     bind:this={output}
     role="log"
     aria-live="polite"
-    aria-label={isCI ? 'Salida de la Terminal CI' : 'Salida de la shell del sistema'}
+    aria-label="Salida de la Terminal CI"
   >
     {#if entries.length === 0}
-      {#if isCI}
-        <p class="hint">
-          <span class="ci-prompt">CI ❯</span> Comandos de LaTeX de Creative-ink, <strong>sin escribir
-          <code>ci</code></strong>: <code>compile completo</code>, <code>clean all</code>,
-          <code>trust status</code>… <code>help</code> los lista. Tab completa · ↑/↓ historial ·
-          <code>clear</code> limpia.
-        </p>
-      {:else}
-        <p class="hint">
-          <span class="shell-prompt">$</span> Shell del sistema en <strong>{folderName}</strong>: la línea se
-          ejecuta tal cual (p. ej. <code>git status</code>, <code>tlmgr info siunitx</code>). Sin TTY: los
-          comandos interactivos (sudo, editores) no funcionan; para ellos, <strong>Terminal del sistema</strong>.
-          Límite de 30 s · <code>clear</code> limpia · ↑/↓ historial.
-        </p>
-      {/if}
+      <p class="hint">
+        <span class="ci-prompt">CI ❯</span> Comandos de LaTeX de Creative-ink, <strong>sin escribir
+        <code>ci</code></strong>: <code>compile completo</code>, <code>clean all</code>,
+        <code>trust status</code>… <code>help</code> los lista. Tab completa · ↑/↓ historial ·
+        <code>clear</code> limpia. Tu shell está en la pestaña <strong>Terminal</strong>.
+      </p>
     {/if}
     {#each entries as entry (entry.id)}
       {#if entry.kind === 'notice' && entry.notice}
@@ -287,11 +259,7 @@
       <div class="entry">
         <!-- The same prompt as the input: every run is easy to spot. -->
         <div class="command">
-          {#if isCI}
-            <span class="ci-prompt" aria-hidden="true">CI ❯</span>
-          {:else}
-            <span class="shell-prompt" aria-hidden="true">$</span>
-          {/if}
+          <span class="ci-prompt" aria-hidden="true">CI ❯</span>
           {entry.display}
         </div>
         {#if entry.output}<pre>{entry.output}</pre>{/if}
@@ -326,21 +294,9 @@
     {/each}
   </div>
 
-  <LocationBanner />
-
-  {#if nativeError}
-    <div class="notice" role="alert">
-      <span>{nativeError}</span>
-      <button class="link" onclick={() => (nativeError = '')}>Cerrar</button>
-    </div>
-  {/if}
   <div class="input-row">
     <span class="cwd" title={workspace.currentFolderPath}>{folderName}</span>
-    {#if isCI}
-      <span class="ci-prompt" aria-hidden="true">CI ❯</span>
-    {:else}
-      <span class="shell-prompt" aria-hidden="true">$</span>
-    {/if}
+    <span class="ci-prompt" aria-hidden="true">CI ❯</span>
     <div class="field">
       {#if menu.length}
         <ul class="menu" role="listbox" aria-label="Comandos de la Terminal CI">
@@ -364,32 +320,15 @@
         {onkeydown}
         oninput={closeMenu}
         onblur={closeMenu}
-        {disabled}
         {placeholder}
-        aria-label={isCI ? 'Comando de la Terminal CI (sin ci)' : 'Comando de la shell del sistema'}
+        aria-label="Comando de la Terminal CI (sin ci)"
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
       />
     </div>
-    {#if terminal.running && !busyElsewhere}
+    {#if terminal.running}
       <button class="stop" onclick={cancelCommand} title="Cancelar (Ctrl+C)">Detener</button>
-    {/if}
-    {#if !isCI}
-      <button
-        class="native"
-        onclick={openNative}
-        disabled={!workspace.currentFolderPath}
-        title="Abrir la terminal del sistema en {folderName} (sudo, comandos interactivos, tu shell)"
-      >
-        <!-- Lucide "square-terminal" -->
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m7 11 2-2-2-2" />
-          <path d="M11 13h4" />
-          <rect width="18" height="18" x="3" y="3" rx="2" />
-        </svg>
-        Terminal del sistema
-      </button>
     {/if}
   </div>
 </div>
@@ -468,12 +407,6 @@
     white-space: nowrap;
   }
 
-  /* The system shell keeps the traditional, neutral prompt. */
-  .shell-prompt {
-    flex-shrink: 0;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-  }
 
   .field {
     position: relative;
@@ -698,57 +631,4 @@
     background: var(--surface-hover);
   }
 
-  /* Secondary action (A2), like Detener, with its thin-stroke icon (A5). */
-  .native {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.1rem 0.6rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-secondary);
-    font-family: var(--font-ui);
-    font-size: var(--text-xs);
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background-color var(--transition), color var(--transition);
-  }
-
-  .native:hover:not(:disabled) {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-
-  .native:disabled {
-    color: var(--text-disabled);
-    cursor: default;
-  }
-
-  .native:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-
-  .native svg {
-    width: 14px;
-    height: 14px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: var(--icon-stroke);
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .notice {
-    display: flex;
-    align-items: baseline;
-    gap: 0.75rem;
-    padding: 0.25rem 0.75rem;
-    border-top: 1px solid var(--border);
-    color: var(--danger);
-    font-family: var(--font-ui);
-    font-size: var(--text-xs);
-  }
 </style>

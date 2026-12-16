@@ -2,7 +2,7 @@
   import { compileDocument, resetArrangement, saveAs, saveDocument, setEditorMode } from '../lib/actions.js'
   import { compilation } from '../lib/compilation.svelte.js'
   import { terminal } from '../lib/terminal.svelte.js'
-  import { toggleBottomTab, togglePreview, toggleTool, ui } from '../lib/ui.svelte.js'
+  import { togglePreview, toggleTerminals, toggleTool, ui } from '../lib/ui.svelte.js'
 
   // macOS shows ⌘, Linux shows Ctrl in the tooltips.
   const IS_MAC = navigator.platform.toUpperCase().includes('MAC')
@@ -13,7 +13,7 @@
   let searchActive = $derived(ui.sidebarOpen && ui.activeTool === 'search')
   let compiling = $derived(compilation.status === 'compiling')
   let compileFailed = $derived(compilation.status === 'error')
-  let terminalOpen = $derived(ui.bottomPanelOpen && ui.bottomTab === 'terminal')
+  let terminalOpen = $derived(ui.bottomPanelOpen && ui.bottomTab !== 'problems')
 
   /** @type {{ id: import('../lib/ui.svelte.js').EditorMode, label: string, hint: string }[]} */
   const MODES = [
@@ -176,10 +176,10 @@
 
     <button
       class:active={terminalOpen}
-      onclick={() => toggleBottomTab('terminal')}
-      aria-label="Terminal CI"
+      onclick={toggleTerminals}
+      aria-label="Terminales"
       aria-pressed={terminalOpen}
-      title="Terminal CI (Ctrl+` · {MOD}J)"
+      title="Terminal CI y Terminal (Ctrl+` · {MOD}J)"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />

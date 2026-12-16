@@ -5,7 +5,7 @@
   // and PDF.js are never remounted. The three modes are a safety over the
   // same items: Multiventana shows the global arrangement, Minimalista the
   // focused pane next to the preview, Solo PDF only the preview. The bottom
-  // panel (Errores LaTeX | Terminal CI | Shell) spans the width below.
+  // panel (Errores LaTeX | Terminal CI | Terminal) spans the width below.
   import { FILE_DRAG_TYPE, focusPane, openInPane } from '../lib/actions.js'
   import { compilation } from '../lib/compilation.svelte.js'
   import { dock } from '../lib/dock.svelte.js'
@@ -230,7 +230,7 @@
     {/each}
   </div>
 
-  <!-- "Errores LaTeX" | "Terminal CI" | "Shell": always mounted, hidden in Solo PDF. -->
+  <!-- "Errores LaTeX" | "Terminal CI" | "Terminal": always mounted, hidden in Solo PDF. -->
   <div class="bottom" class:open={ui.bottomPanelOpen} class:off={pdfOnly}>
     {#if ui.bottomPanelOpen}
       <Splitter

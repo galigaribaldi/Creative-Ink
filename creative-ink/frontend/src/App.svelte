@@ -19,6 +19,7 @@
   import ImportDialog from './components/ImportDialog.svelte'
   import Toast from './components/Toast.svelte'
   import { listenTerminalEvents } from './lib/terminal.svelte.js'
+  import { listenShellEvents } from './lib/shells.svelte.js'
   import { ui } from './lib/ui.svelte.js'
   import { compileTarget, workspace } from './lib/workspace.svelte.js'
 
@@ -38,6 +39,8 @@
   onDestroy(listenConfigEvents(() => workspace.currentFolderPath))
   // Terminal runs: id of the spooled output and build progress.
   onDestroy(listenTerminalEvents())
+  // One listener per PTY event for every session (lib/shells.svelte.js).
+  onDestroy(listenShellEvents())
   onDestroy(listenImportEvents())
 
   // ⌘+ / ⌘- / ⌘0: the text tokens of style.css scale with --zoom.

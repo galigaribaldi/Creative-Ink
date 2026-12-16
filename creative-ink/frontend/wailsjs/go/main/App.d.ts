@@ -4,11 +4,16 @@ import {main} from '../models';
 import {config} from '../models';
 import {core} from '../models';
 import {system} from '../models';
+import {shell} from '../models';
 import {ci} from '../models';
+
+export function AckShell(arg1:string,arg2:number):Promise<void>;
 
 export function CancelImport():Promise<void>;
 
 export function CancelTerminalCommand():Promise<void>;
+
+export function CloseShellSession(arg1:string):Promise<void>;
 
 export function ConfirmClose(arg1:boolean):Promise<void>;
 
@@ -29,6 +34,8 @@ export function GetProjectHealth():Promise<core.ProjectHealth>;
 export function GetRepositoryOptions():Promise<system.RepositoryOptions>;
 
 export function GetStartScreen():Promise<main.StartScreen>;
+
+export function GetTerminalAppearance():Promise<shell.Appearance>;
 
 export function GetWorkspace():Promise<main.WorkspaceState>;
 
@@ -58,6 +65,8 @@ export function OpenImportInPlace(arg1:string):Promise<main.WorkspaceState>;
 
 export function OpenProject(arg1:string):Promise<main.WorkspaceState>;
 
+export function OpenShellSession(arg1:number,arg2:number):Promise<string>;
+
 export function OpenSystemTerminal():Promise<string>;
 
 export function ReadTerminalOutput(arg1:number,arg2:number):Promise<core.OutputChunk>;
@@ -65,6 +74,8 @@ export function ReadTerminalOutput(arg1:number,arg2:number):Promise<core.OutputC
 export function RefreshWorkspace():Promise<main.WorkspaceState>;
 
 export function RequestCompile(arg1:string):Promise<boolean>;
+
+export function ResizeShell(arg1:string,arg2:number,arg3:number):Promise<void>;
 
 export function RevealQuickDocuments():Promise<void>;
 
@@ -95,3 +106,5 @@ export function SystemHealthCheck():Promise<system.HealthStatus>;
 export function TrustProject():Promise<main.WorkspaceState>;
 
 export function UntrustProject():Promise<main.WorkspaceState>;
+
+export function WriteShell(arg1:string,arg2:string):Promise<void>;

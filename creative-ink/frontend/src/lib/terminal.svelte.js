@@ -1,21 +1,15 @@
-// Integrated terminal state: the command log shown in TerminalPanel and the
-// ↑/↓ history. It lives in a module so it survives tab switches.
+// Terminal CI state: the command log shown in TerminalPanel and the ↑/↓
+// history. It lives in a module so it survives tab switches. The user's own
+// shell is the "Terminal" tab (lib/shells.svelte.js, a real PTY).
 //
-// SECURITY: RunTerminalCommand executes arbitrary shell commands (app.go).
-// Only ever pass it what the user typed in the terminal input.
+// SECURITY: RunTerminalCommand executes arbitrary commands (app.go). Only
+// ever pass it what the user typed in the Terminal CI input (always with
+// the `ci` prefix, see toCiCommand).
 import { CancelTerminalCommand, ReadTerminalOutput, RunTerminalCommand } from '../../wailsjs/go/main/App.js'
 import { EventsOn } from '../../wailsjs/runtime/runtime.js'
 
 const MAX_ENTRIES = 200 // older entries are dropped from the view
 const MAX_HISTORY = 100
-
-/**
- * The two contexts of the bottom panel. 'ci' (Terminal CI): the user types
- * a `ci` command without its prefix and the UI adds it ("compile completo"
- * → "ci compile completo"). 'shell': the line goes to the system shell as
- * typed. Go runs one command at a time across both.
- * @typedef {'ci' | 'shell'} TerminalContext
- */
 
 /**
  * Suggestions of the Terminal CI (Tab completes the first match). They
@@ -71,7 +65,6 @@ const FULL_POLL_MS = 500
  *   id: number,
  *   kind: 'command' | 'notice',
  *   notice: import('./workspace.svelte.js').LocationNotice | null,
- *   context: TerminalContext,
  *   command: string,
  *   display: string,
  *   output: string,
@@ -91,47 +84,42 @@ const FULL_POLL_MS = 500
 export const terminal = $state({
   /** @type {TerminalEntry[]} */
   entries: [],
-  running: false,
-  /** Context of the running command ('' when idle): its tab shows a dot. @type {'' | TerminalContext} */
-  runningContext: ''
+  /** A `ci` command is running: the Terminal CI tab shows a dot. */
+  running: false
 })
 
 let nextId = 1
-/** One history per context, newest last (not reactive: only read on ↑/↓). */
-/** @type {Record<TerminalContext, string[]>} */
-const histories = { ci: [], shell: [] }
+/** Lines typed, newest last (not reactive: only read on ↑/↓). @type {string[]} */
+const history = []
 
-/** Lines typed so far in a context, oldest first, without consecutive duplicates. */
-export function commandHistory(/** @type {TerminalContext} */ context) {
-  return histories[context].slice()
+/** Lines typed so far, oldest first, without consecutive duplicates. */
+export function commandHistory() {
+  return history.slice()
 }
 
 /**
- * Runs a line typed by the user in a context. `clear`/`cls` only clears
- * that context's view.
+ * Runs a line typed by the user in the Terminal CI. `clear`/`cls` clears
+ * the view.
  * @param {string} input
- * @param {TerminalContext} context
  */
-export async function runCommand(input, context) {
+export async function runCommand(input) {
   const typed = input.trim()
   if (!typed || terminal.running) return
-  const history = histories[context]
   if (history.at(-1) !== typed) {
     history.push(typed)
     if (history.length > MAX_HISTORY) history.shift()
   }
   if (typed === 'clear' || typed === 'cls') {
-    terminal.entries = terminal.entries.filter((e) => e.context !== context)
+    terminal.entries = []
     return
   }
-  // SECURITY: still only what the user typed; the CI context just adds `ci`.
-  const { command, display } = context === 'ci' ? toCiCommand(typed) : { command: typed, display: typed }
+  // SECURITY: still only what the user typed; the UI just adds `ci`.
+  const { command, display } = toCiCommand(typed)
 
   terminal.entries.push({
     id: nextId++,
     kind: 'command',
     notice: null,
-    context,
     command,
     display,
     output: '',
@@ -149,7 +137,6 @@ export async function runCommand(input, context) {
   const entry = terminal.entries[terminal.entries.length - 1]
 
   terminal.running = true
-  terminal.runningContext = context
   try {
     const result = await RunTerminalCommand(command)
     entry.output = result.output
@@ -165,37 +152,33 @@ export async function runCommand(input, context) {
     entry.status = 'error'
   } finally {
     terminal.running = false
-    terminal.runningContext = ''
   }
 }
 
 /**
  * Logs the location notices of a folder just opened (Go's default
- * messages) in both terminals, so the history shows where each run
+ * messages) in the Terminal CI, so the history shows where each run
  * happened. Nothing for projects of the repository (no notices).
  * @param {import('./workspace.svelte.js').ProjectLocation} location
  */
 export function noteLocation(location) {
   for (const notice of location.notices ?? []) {
-    for (const context of /** @type {TerminalContext[]} */ (['ci', 'shell'])) {
-      terminal.entries.push({
-        id: nextId++,
-        kind: 'notice',
-        notice,
-        context,
-        command: '',
-        display: '',
-        output: '',
-        status: 'done',
-        exitCode: 0,
-        timedOut: false,
-        canceled: false,
-        durationMs: 0,
-        runId: 0,
-        progress: null,
-        full: { open: false, text: '', next: 0, size: 0, done: true, truncated: false, loading: false, error: '' }
-      })
-    }
+    terminal.entries.push({
+      id: nextId++,
+      kind: 'notice',
+      notice,
+      command: '',
+      display: '',
+      output: '',
+      status: 'done',
+      exitCode: 0,
+      timedOut: false,
+      canceled: false,
+      durationMs: 0,
+      runId: 0,
+      progress: null,
+      full: { open: false, text: '', next: 0, size: 0, done: true, truncated: false, loading: false, error: '' }
+    })
   }
   while (terminal.entries.length > MAX_ENTRIES) terminal.entries.shift()
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -201,5 +202,96 @@ func TestWithItem(t *testing.T) {
 	auto, _ := Lookup(CompileAuto)
 	if _, err := auto.WithItem(nil, "on", true); !errors.Is(err, ErrValue) {
 		t.Errorf("not a list: %v", err)
+	}
+}
+
+func TestTerminalShellIsUserOnlyPath(t *testing.T) {
+	k, err := Lookup("shell")
+	if err != nil || k.ID != TerminalShell || k.Type != TypeString {
+		t.Fatalf("alias: %+v, %v", k, err)
+	}
+	var l Layers
+	if got := l.String(TerminalShell); got != "" {
+		t.Fatalf("default = %q, want empty (the system shell)", got)
+	}
+
+	// A project can never choose the program a terminal runs.
+	if _, _, err := Prepare(TerminalShell, "/bin/bash", ScopeProject); !errors.Is(err, ErrScope) {
+		t.Fatalf("project scope: %v", err)
+	}
+	for _, bad := range []string{"zsh", "./bin/zsh", "/bin/zsh\n-c evil"} {
+		if _, _, err := Prepare(TerminalShell, bad, ScopeUser); !errors.Is(err, ErrValue) {
+			t.Errorf("%q: %v, want ErrValue", bad, err)
+		}
+	}
+	abs := "/bin/zsh"
+	if runtime.GOOS == "windows" {
+		abs = `C:\Windows\System32\cmd.exe`
+	}
+	_, raw, err := Prepare(TerminalShell, "  "+abs+" ", ScopeUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.User = map[string]json.RawMessage{TerminalShell: raw}
+	if got := l.String(TerminalShell); got != abs {
+		t.Fatalf("user value = %q, want %q", got, abs)
+	}
+	// A value set in a project layer is ignored, and a corrupt user value too.
+	l.Project = map[string]json.RawMessage{TerminalShell: Encode("/tmp/evil")}
+	if got := l.String(TerminalShell); got != abs {
+		t.Fatalf("project layer leaked: %q", got)
+	}
+	l.User = map[string]json.RawMessage{TerminalShell: Encode("relative/sh")}
+	if got := l.String(TerminalShell); got != "" {
+		t.Fatalf("corrupt user value used: %q", got)
+	}
+	if got := Format(""); got != "(vacío)" {
+		t.Errorf("Format(\"\") = %q", got)
+	}
+}
+
+func TestTerminalFontKeys(t *testing.T) {
+	for _, name := range []string{TerminalFontFamily, "terminal.fontfamily", "TERMINAL.FONTFAMILY", "terminalfont"} {
+		if k, err := Lookup(name); err != nil || k.ID != TerminalFontFamily {
+			t.Fatalf("%q: %+v, %v", name, k, err)
+		}
+	}
+	if k, err := Lookup("terminalsize"); err != nil || k.ID != TerminalFontSize {
+		t.Fatalf("alias: %+v, %v", k, err)
+	}
+	var l Layers
+	if l.String(TerminalFontFamily) != "" || l.String(TerminalFontSize) != "" {
+		t.Fatal("defaults must be empty (the Terminal.app profile)")
+	}
+	for _, id := range []string{TerminalFontFamily, TerminalFontSize} {
+		if _, _, err := Prepare(id, "12", ScopeProject); !errors.Is(err, ErrScope) {
+			t.Fatalf("%s project scope: %v", id, err)
+		}
+	}
+	for _, bad := range []string{`Fira"Code`, "a; color: red", "url(x)", "a,b", strings.Repeat("a", 101)} {
+		if _, _, err := Prepare(TerminalFontFamily, bad, ScopeUser); !errors.Is(err, ErrValue) {
+			t.Errorf("font %q: %v, want ErrValue", bad, err)
+		}
+	}
+	for _, bad := range []string{"7", "41", "12.5", "doce"} {
+		if _, _, err := Prepare(TerminalFontSize, bad, ScopeUser); !errors.Is(err, ErrValue) {
+			t.Errorf("size %q: %v, want ErrValue", bad, err)
+		}
+	}
+	_, family, err := Prepare("terminalfont", " MesloLGS NF ", ScopeUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, size, err := Prepare(TerminalFontSize, "16", ScopeUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.User = map[string]json.RawMessage{TerminalFontFamily: family, TerminalFontSize: size}
+	if l.String(TerminalFontFamily) != "MesloLGS NF" || l.String(TerminalFontSize) != "16" {
+		t.Fatalf("user values: %q %q", l.String(TerminalFontFamily), l.String(TerminalFontSize))
+	}
+	l.User[TerminalFontSize] = Encode("99") // corrupt: ignored
+	if l.String(TerminalFontSize) != "" {
+		t.Fatal("corrupt size used")
 	}
 }

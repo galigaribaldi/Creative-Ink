@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -40,6 +42,9 @@ const (
 	// checked by the key's item validator. Typed as "a,b" in the terminal,
 	// or one by one with `ci config add|remove`.
 	TypeList Type = "list"
+	// TypeString is free text (stored as a JSON string) checked by the key's
+	// validator; "" means "not set" and is only valid as the default.
+	TypeString Type = "string"
 )
 
 // Key ids.
@@ -56,6 +61,15 @@ const (
 	// must never add a catalog. The official catalog is fixed in the code
 	// and is not part of this list.
 	TemplatesSources = "templates.sources"
+	// TerminalShell: absolute path of the shell the "Terminal" tab runs. Empty
+	// (the default) = the user's login shell ($SHELL) or PowerShell on Windows.
+	// Only in the user layer: a cloned project must never choose the program
+	// that runs when the user opens a terminal.
+	TerminalShell = "terminal.shell"
+	// TerminalFontFamily and TerminalFontSize override the font of the
+	// "Terminal" tab (by default, the one of the user's Terminal.app profile).
+	TerminalFontFamily = "terminal.fontFamily"
+	TerminalFontSize   = "terminal.fontSize"
 )
 
 // Key declares one setting.
@@ -69,7 +83,8 @@ type Key struct {
 	Values []string `json:"values,omitempty"`
 	// Aliases are short names accepted by `ci config` (e.g. "autocompile").
 	Aliases []string `json:"-"`
-	// validItem checks one item of a TypeList key (nil: any non-empty text).
+	// validItem checks one item of a TypeList key, or the value of a
+	// TypeString key (nil: any non-empty text).
 	validItem func(string) error
 }
 
@@ -100,6 +115,70 @@ var registry = []Key{
 		Aliases:     []string{"sources"},
 		validItem:   validSourceURL,
 	},
+	{
+		ID:          TerminalShell,
+		Type:        TypeString,
+		Default:     "",
+		Scopes:      []Scope{ScopeUser},
+		Description: "Shell de la pestaña Terminal (ruta absoluta; vacía = la del sistema)",
+		Aliases:     []string{"shell"},
+		validItem:   validShellPath,
+	},
+	{
+		ID:          TerminalFontFamily,
+		Type:        TypeString,
+		Default:     "",
+		Scopes:      []Scope{ScopeUser},
+		Description: "Fuente de la pestaña Terminal (vacía = la de tu perfil de Terminal.app, o la monoespaciada del sistema)",
+		Aliases:     []string{"terminalfont"},
+		validItem:   validFontFamily,
+	},
+	{
+		ID:          TerminalFontSize,
+		Type:        TypeString,
+		Default:     "",
+		Scopes:      []Scope{ScopeUser},
+		Description: "Tamaño de letra de la pestaña Terminal, de 8 a 40 puntos (vacío = el de tu perfil de Terminal.app, o 13)",
+		Aliases:     []string{"terminalsize"},
+		validItem:   validFontSize,
+	},
+}
+
+// validFontFamily accepts a font name as the user writes it ("MesloLGS NF").
+// It becomes an xterm.js option, never CSS text, but quotes and CSS
+// punctuation are still rejected so it can only ever name a font.
+func validFontFamily(text string) error {
+	switch {
+	case len(text) > 100:
+		return fmt.Errorf("el nombre de la fuente es demasiado largo (100 caracteres como mucho)")
+	case strings.ContainsFunc(text, func(r rune) bool {
+		return r < 0x20 || r == 0x7f || strings.ContainsRune("\"'`;:{}()<>\\/,", r)
+	}):
+		return fmt.Errorf("%q: escribe solo el nombre de la fuente, sin comillas ni signos (por ejemplo MesloLGS NF)", text)
+	}
+	return nil
+}
+
+// validFontSize accepts a whole number of points from 8 to 40.
+func validFontSize(text string) error {
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 8 || n > 40 {
+		return fmt.Errorf("%q: escribe un número entero de 8 a 40", text)
+	}
+	return nil
+}
+
+// validShellPath accepts an absolute path to a program. Whether it exists
+// and is executable is checked when a terminal opens (settings can travel
+// between machines), with a clear error instead of a silent fallback.
+func validShellPath(text string) error {
+	switch {
+	case strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return fmt.Errorf("%q no puede llevar caracteres de control", text)
+	case !filepath.IsAbs(text):
+		return fmt.Errorf("%q: escribe la ruta absoluta del programa (por ejemplo /bin/zsh)", text)
+	}
+	return nil
 }
 
 // validSourceURL accepts an absolute https URL without credentials or
@@ -137,7 +216,8 @@ func Keys() []Key { return slices.Clone(registry) }
 func Lookup(name string) (Key, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, k := range registry {
-		if k.ID == name || slices.Contains(k.Aliases, name) {
+		// Ids can be camelCase (terminal.fontFamily); aliases are lowercase.
+		if strings.EqualFold(k.ID, name) || slices.Contains(k.Aliases, name) {
 			return k, nil
 		}
 	}
@@ -179,6 +259,12 @@ func (k Key) Parse(text string) (any, error) {
 			}
 		}
 		return items, nil
+	case TypeString:
+		text = strings.TrimSpace(text)
+		if err := k.checkString(text); err != nil {
+			return nil, err
+		}
+		return text, nil
 	}
 	return nil, fmt.Errorf("%w: tipo %q sin soporte", ErrValue, k.Type)
 }
@@ -204,6 +290,19 @@ func (k Key) checkItem(item string) error {
 	}
 	if k.validItem != nil {
 		if err := k.validItem(item); err != nil {
+			return fmt.Errorf("%w para %s: %v", ErrValue, k.ID, err)
+		}
+	}
+	return nil
+}
+
+// checkString validates the value of a TypeString key.
+func (k Key) checkString(text string) error {
+	if text == "" {
+		return fmt.Errorf("%w para %s: valor vacío (para quitarlo: ci config unset %s)", ErrValue, k.ID, k.ID)
+	}
+	if k.validItem != nil {
+		if err := k.validItem(text); err != nil {
 			return fmt.Errorf("%w para %s: %v", ErrValue, k.ID, err)
 		}
 	}
@@ -261,6 +360,14 @@ func (k Key) decode(raw json.RawMessage) (any, bool) {
 			}
 		}
 		return items, true
+	case TypeString:
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			return nil, false
+		}
+		if text == "" || k.checkString(text) == nil { // "" is the unset default
+			return text, true
+		}
 	}
 	return nil, false
 }
@@ -285,6 +392,10 @@ func Format(v any) string {
 			return "(vacía)"
 		}
 		return strings.Join(v, ", ")
+	case string:
+		if v == "" {
+			return "(vacío)"
+		}
 	}
 	return fmt.Sprint(v)
 }
@@ -327,8 +438,8 @@ func (l Layers) All() []Entry {
 	return entries
 }
 
-// String is the effective value of an enum key ("" if id is unknown or not
-// an enum, a programming error caught by the tests).
+// String is the effective value of an enum or string key ("" if id is
+// unknown or of another type, a programming error caught by the tests).
 func (l Layers) String(id string) string {
 	k, err := Lookup(id)
 	if err != nil {

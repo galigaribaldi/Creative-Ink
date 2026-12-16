@@ -19,6 +19,7 @@ import (
 	"creative-ink/internal/ci"
 	"creative-ink/internal/compiler"
 	"creative-ink/internal/core"
+	"creative-ink/internal/shell"
 	"creative-ink/internal/system"
 )
 
@@ -174,6 +175,8 @@ type App struct {
 	// spool keeps the full output of terminal runs on disk (nil = none,
 	// e.g. in tests or if the temp dir failed).
 	spool *core.OutputSpool
+	// shells are the sessions of the "Terminal" tab (PTY / ConPTY).
+	shells *shell.Manager
 
 	// Large-project detector: one analysis at a time, debounced
 	// (healthDelay) after opening a folder, external changes and saves.
@@ -438,6 +441,7 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 	if folder != "" {
 		a.mainFile = loadMainFile(folder)
 	}
+	a.shells = shell.NewManager(a.shellEvents())
 	a.compiles = compiler.NewScheduler(
 		func(ctx context.Context) (string, error) {
 			if a.compilingDoc == "" {
@@ -491,7 +495,8 @@ func (a *App) startup(ctx context.Context) {
 // does not outlive the window.
 func (a *App) shutdown(_ context.Context) {
 	a.CancelTerminalCommand()
-	a.CancelImport() // its goroutine removes the half-made copy
+	a.shells.CloseAll(shutdownTimeout) // hang up every terminal: no shell outlives the app
+	a.CancelImport()                   // its goroutine removes the half-made copy
 	a.releaseLocation()
 	a.stopWatching()
 	a.stopHealthChecks()

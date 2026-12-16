@@ -1,9 +1,10 @@
 <script>
-  // Where the open project lives (docs/MAP.md §4.7), above the input of the
-  // Terminal CI and the Shell. Go writes the notices (default messages) and
+  // Where the open project lives (docs/MAP.md §4.7), above both terminals
+  // (Terminal CI and Terminal). Go writes the notices (default messages) and
   // decides their level; this only shows them: light (info) for a folder
   // outside the repository without git, strong (warning) with git or a
-  // synced folder. Hidden until another folder is opened.
+  // synced folder. Folded it is ONE line (the strongest notice and "+N"), so
+  // the terminals keep their height. Hidden until another folder is opened.
   import { untrack } from 'svelte'
   import { ui } from '../lib/ui.svelte.js'
   import { workspace } from '../lib/workspace.svelte.js'
@@ -12,6 +13,10 @@
   let notices = $derived(workspace.location.notices ?? [])
   let strong = $derived(notices.some((n) => n.level === 'warning'))
   let expanded = $state(false)
+  /** Folded: only the strongest notice (the first warning, else the first). */
+  let lead = $derived(notices.find((n) => n.level === 'warning') ?? notices[0])
+  let shown = $derived(expanded || !lead ? notices : [lead])
+  let more = $derived(notices.length - 1)
 
   // Another folder: show its notices again, folded.
   $effect(() => {
@@ -25,8 +30,9 @@
 
 {#if notices.length && !ui.locationBannerHidden}
   <div class="location" class:strong role="status" aria-label="Ubicación del proyecto">
-    <NoticeList {notices} folded={!expanded} />
+    <NoticeList notices={shown} folded={!expanded} />
     <div class="actions">
+      {#if !expanded && more > 0}<span class="more">+{more}</span>{/if}
       <button class="link" onclick={() => (expanded = !expanded)} aria-expanded={expanded}>
         {expanded ? 'Menos' : 'Detalles'}
       </button>
@@ -48,8 +54,8 @@
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
-    padding: 0.35rem 0.75rem;
-    border-top: 1px solid var(--border);
+    padding: 0.2rem 0.75rem;
+    border-bottom: 1px solid var(--border);
     background: var(--surface-base);
     color: var(--text-secondary);
     font-family: var(--font-ui);
@@ -69,6 +75,10 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
+  }
+
+  .more {
+    color: var(--text-muted);
   }
 
   .link,
