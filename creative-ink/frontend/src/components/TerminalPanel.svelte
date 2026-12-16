@@ -41,6 +41,21 @@
   /** Until the registry arrives (or if the binding is missing): the local list. */
   /** @type {Completion[]} */
   let completions = $state(CI_COMMANDS.map((c) => ({ completion: c, syntax: c, description: '' })))
+  /** First words ("compile ", "help"): what Tab offers on an empty line. */
+  /** @type {Completion[]} */
+  let commands = $state(firstWords(CI_COMMANDS.map((c) => ({ completion: c, syntax: c, description: '' }))))
+
+  /** @param {Completion[]} list */
+  function firstWords(list) {
+    const out = new Map()
+    for (const c of list) {
+      const word = c.completion.split(' ')[0]
+      const more = c.completion.length > word.length
+      const prev = out.get(word)
+      out.set(word, { completion: more || prev?.completion.endsWith(' ') ? word + ' ' : word, syntax: word, description: prev?.description || '' })
+    }
+    return [...out.values()]
+  }
 
   onMount(async () => {
     if (!isCI) return
@@ -49,16 +64,25 @@
       const list = registry.flatMap((cmd) =>
         (cmd.subcommands ?? []).map((sc) => ({ completion: sc.completion, syntax: sc.syntax, description: sc.description }))
       )
-      if (list.length) completions = list
+      if (list.length) {
+        completions = list
+        const descriptions = new Map(registry.map((cmd) => [cmd.name, cmd.description]))
+        commands = firstWords(list).map((c) => ({ ...c, description: descriptions.get(c.syntax) ?? '' }))
+      }
     } catch {
       // Older bindings: keep the local list.
     }
   })
 
+  // A typed "ci " is accepted (runCommand does not duplicate it): completion
+  // works on what follows it and keeps it.
+  let ciPrefix = $derived(/^ci\s+/i.exec(value)?.[0] ?? '')
+  let typedCommand = $derived(value.slice(ciPrefix.length))
+
   /** Completions that extend what is typed (case-insensitive), without duplicates. */
   let matches = $derived.by(() => {
-    if (!isCI || !value || value !== value.trimStart()) return []
-    const typed = value.toLowerCase()
+    if (!isCI || !typedCommand || typedCommand !== typedCommand.trimStart()) return []
+    const typed = typedCommand.toLowerCase()
     const seen = new Set()
     return completions.filter((c) => {
       const ok = c.completion.toLowerCase().startsWith(typed) && c.completion.length > typed.length && !seen.has(c.completion)
@@ -68,7 +92,7 @@
   })
 
   // Grey text after the cursor, only when the match is unambiguous.
-  let suggestion = $derived(matches.length === 1 ? matches[0].completion.slice(value.length) : '')
+  let suggestion = $derived(matches.length === 1 ? matches[0].completion.slice(typedCommand.length) : '')
 
   // Several matches: a light menu above the input; Tab cycles through it.
   /** @type {Completion[]} */
@@ -87,30 +111,38 @@
     return prefix
   }
 
-  /** Tab: complete one match, the common prefix of several, or cycle the menu. */
+  /**
+   * Tab: complete one match, the common prefix of several, or cycle the menu.
+   * On an empty line it lists the commands. When the common prefix adds
+   * nothing visible (only a space), the first option is written at once, so
+   * every Tab changes the line.
+   */
   function complete() {
     if (menu.length) {
       menuIndex = (menuIndex + 1) % menu.length
-      value = menu[menuIndex].completion
-      return true
+      value = ciPrefix + menu[menuIndex].completion
+      return
     }
     if (matches.length === 1) {
-      value = matches[0].completion
-      return true
+      value = ciPrefix + matches[0].completion
+      return
     }
-    if (matches.length > 1) {
-      const prefix = commonPrefix(matches.map((m) => m.completion))
-      if (prefix.length > value.length) value = prefix
-      menu = matches.slice(0, 8)
-      menuIndex = -1
-      return true
+    const options = typedCommand.trim() ? matches : commands
+    if (options.length === 0) return
+    menu = options.slice(0, 10)
+    menuIndex = -1
+    const prefix = commonPrefix(options.map((m) => m.completion))
+    if (prefix.trimEnd().length > typedCommand.trimEnd().length) {
+      value = ciPrefix + prefix
+    } else {
+      menuIndex = 0
+      value = ciPrefix + menu[0].completion
     }
-    return false
   }
 
   /** @param {Completion} item */
   function pick(item) {
-    value = item.completion
+    value = ciPrefix + item.completion
     closeMenu()
     input?.focus()
   }
@@ -153,8 +185,9 @@
       closeMenu()
       void runCommand(command, context)
     } else if (event.key === 'Tab' && !event.shiftKey && isCI) {
-      // Only taken when there is something to complete: otherwise Tab moves focus.
-      if (complete()) event.preventDefault()
+      // A terminal keeps Tab (as in VS Code): it never moves the focus away.
+      event.preventDefault()
+      complete()
     } else if (event.key === 'ArrowRight' && suggestion && input.selectionStart === value.length) {
       event.preventDefault()
       value += suggestion
@@ -456,6 +489,8 @@
     left: 0;
     bottom: calc(100% + 4px);
     z-index: 2;
+    /* Own layer: WKWebView painted the scrolling output above it. */
+    will-change: transform;
     min-width: 20rem;
     max-width: 100%;
     margin: 0;
@@ -619,6 +654,8 @@
   }
 
   .input-row {
+    position: relative;
+    z-index: 1; /* above .output, so the completion menu over it shows */
     display: flex;
     align-items: center;
     gap: 0.5rem;

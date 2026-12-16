@@ -192,9 +192,21 @@
   /* Chrome: --surface-base like the ActionBar; the editor's own surface
      separates it from the Workspace, so no border is needed (A3). */
   .sidebar {
+    position: relative;
     min-width: 0;
     overflow: hidden;
+    /* WebKit (WKWebView) did not clip the 240 px .content to the zero-width
+       column: with the drawer closed it painted over the bottom panel (the
+       dock's panes are positioned, so they covered it). contain: paint clips
+       every descendant, composited scrollers included. */
+    contain: paint;
     background: var(--surface-base);
+  }
+
+  /* Closed: not painted at all once the slide ends (open shows it at once). */
+  .sidebar[inert] {
+    visibility: hidden;
+    transition: visibility 0s linear var(--duration);
   }
 
   /* Fixed inner width: the drawer clips its content while it animates
