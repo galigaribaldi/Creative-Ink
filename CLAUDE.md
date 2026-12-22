@@ -62,7 +62,7 @@ Las hace cumplir `.claude/settings.json`. Aun así, respétalas aunque un permis
    - **`DEV`**: integración. Recibe las ramas de trabajo terminadas.
    - **`DEV-feat-<Tema>`**: ramas de trabajo, que **nacen siempre de `DEV`**. Ahí se escriben los cambios y se proponen los commits.
    - Integración siempre con *fast-forward* (`git merge --ff-only`), para que la historia siga lineal. Al integrar, la rama de trabajo se borra.
-   - **Rama de trabajo actual: `DEV-feat-Plantillas`** (Sección 25, catálogo de plantillas), nacida de `DEV` el 2026-11-15, después de integrar las secciones 21–24 en `DEV` y `main` (`00e6166`). Las ramas de esas secciones se borraron (local y remoto).
+   - **Rama de trabajo actual: `DEV-feat-Terminal-PTY`** (terminal real), nacida de `DEV` (`d52c20b`) el 2026-12-15; al integrarla, la siguiente es la del catálogo (Memorandum-tex). `DEV-feat-Plantillas` (Sección 25, C0) ya está entera en `DEV` (`d52c20b`) y se puede borrar. Las secciones 21–24 se integraron en `DEV` y `main` en `00e6166`.
    - **Identidad de git (2026-11-15):** todos los commits son de `galigaribaldi <galigaribaldi@live.com>` (fijado con `git config --local`). 16 commits del 2026-11-08 hechos con otra cuenta se reescribieron con `git filter-branch` y se subieron con `--force-with-lease`: **los hashes anteriores a esa fecha de reescritura ya no existen** (p. ej. `32ad4e7` es ahora `088c89e`).
    - Antes de proponer commits, confirma la rama con `git branch --show-current`. Si es `main` o `DEV`, propón primero crear o cambiar a la rama `DEV-feat-…` correspondiente.
 
@@ -140,7 +140,7 @@ Catálogo de plantillas de Memorandum-tex (MAP §4.8, segunda revisión del 2026
 Después: el resto de "Pendientes". Pruebas de rendimiento con la tesis cuando el programador las haga (no bloquean).
 
 ### Pendientes (siguientes secciones; no empezar sin confirmación)
-- **Terminal nativa integrada (rama `DEV-feat-Terminal-PTY`, hecha el 2026-12-15, pendiente de prueba en `wails dev` y de commit):** la pestaña "Shell" se sustituyó por "Terminal": PTY (`internal/shell`, `creack/pty`; ConPTY + Job Object en Windows) con `$SHELL -l` (PowerShell en Windows) o `terminal.shell`, apariencia del perfil de Terminal.app (`terminal.fontFamily`/`terminal.fontSize` encima), hasta 8 sesiones en grupos de hasta 4 paneles lado a lado, y la Terminal CI y la Terminal lado a lado con un divisor (⊟). La **Terminal CI no cambia**. Diseño en MAP §4.3.4 ("Terminal real (PTY)").
+- **Terminal nativa integrada (rama `DEV-feat-Terminal-PTY`, hecha el 2026-12-15, con commit (`edbf972`, `f644922`) y probada por el usuario; pendiente de integrar en `DEV`):** la pestaña "Shell" se sustituyó por "Terminal": PTY (`internal/shell`, `creack/pty`; ConPTY + Job Object en Windows) con `$SHELL -l` (PowerShell en Windows) o `terminal.shell`, apariencia del perfil de Terminal.app (`terminal.fontFamily`/`terminal.fontSize` encima), hasta 8 sesiones en grupos de hasta 4 paneles lado a lado, y la Terminal CI y la Terminal lado a lado con un divisor (⊟). La **Terminal CI no cambia**. Diseño en MAP §4.3.4 ("Terminal real (PTY)").
 - **§4.7 Fase 3 — Guardar en otra ruta:** "Guardar proyecto como…", la pregunta al guardar como un proyecto de varios archivos y "Mover al repositorio".
 - **Arrastrar pestañas entre paneles** (aplazado en la Sección 24).
 - **§4.6 paso 5 — Host de plugins** (JSON-RPC por stdio; el modelo de plugins sigue sin decidir).
