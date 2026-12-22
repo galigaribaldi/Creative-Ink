@@ -46,6 +46,23 @@ type ProjectLocation struct {
 // Opening one would scan, watch and list everything below it.
 var ErrBroadFolder = errors.New("no es una carpeta de proyecto")
 
+// ErrTemplateFolder rejects a template folder of the repository (or
+// anything inside it): the master copies are never opened as projects.
+var ErrTemplateFolder = errors.New("esa carpeta es una plantilla; crea un proyecto con `ci templates new`")
+
+// InTemplateFolder reports whether path is one of the repository's template
+// folders (plantillas-Memorandum-tex, plantillas-externas) or below them.
+func InTemplateFolder(repoRoot, path string) bool {
+	if repoRoot == "" || !isInside(repoRoot, path) {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(repoRoot), filepath.Clean(path))
+	if err != nil || rel == "." {
+		return false
+	}
+	return IsTemplateDirName(strings.SplitN(filepath.ToSlash(rel), "/", 2)[0])
+}
+
 // ClassifyLocation computes folder's ProjectLocation. repoRoot is the
 // central repository ("" if not set up: every folder is external).
 func ClassifyLocation(repoRoot, folder string) ProjectLocation {
@@ -65,12 +82,21 @@ func ClassifyLocation(repoRoot, folder string) ProjectLocation {
 		if loc.Collection {
 			loc.Notices = append(loc.Notices, CollectionNotice(loc.Documents))
 		}
-		return loc
+		return withTemplateNotice(loc)
 	}
 	home, _ := os.UserHomeDir()
 	loc.GitRoot = FindGitRoot(folder, home)
 	loc.SyncService = SyncService(realPath(folder), home)
 	loc.Notices = externalNotices(loc)
+	return withTemplateNotice(loc)
+}
+
+// withTemplateNotice adds the external-template warning, every time a
+// project from a third-party catalog is opened, wherever it lives.
+func withTemplateNotice(loc ProjectLocation) ProjectLocation {
+	if meta, err := LoadProjectMeta(loc.Folder); err == nil && meta.ExternalTemplate() {
+		loc.Notices = append(loc.Notices, TemplateExternalNotice())
+	}
 	return loc
 }
 
@@ -164,9 +190,14 @@ var broadHomeFolders = []string{
 // (ErrBroadFolder, with the reason): the repository's root (the launcher),
 // its .creative-ink and tmp-Workspaces folders, the home folder, its
 // Desktop, Downloads and Documents, and the root of a disk or volume.
+// The template folders of the repository, and anything inside them, are
+// rejected with ErrTemplateFolder.
 func CheckProjectFolder(repoRoot, folder string) error {
 	folder = filepath.Clean(folder)
 	reject := func(why string) error { return &broadFolderError{why: why} }
+	if InTemplateFolder(repoRoot, folder) {
+		return ErrTemplateFolder
+	}
 	if repoRoot != "" {
 		switch {
 		case folder == filepath.Clean(repoRoot):

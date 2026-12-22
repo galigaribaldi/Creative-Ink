@@ -432,7 +432,7 @@ func ImportedProjectDir(repoRoot, name string) (string, error) {
 	switch {
 	case slug == "":
 		return "", errors.New("el nombre del proyecto no tiene caracteres válidos")
-	case strings.EqualFold(slug, QuickDocsDirName) || strings.HasPrefix(slug, "."):
+	case IsReservedName(slug):
 		return "", fmt.Errorf("%q es un nombre reservado", slug)
 	}
 	dir := filepath.Join(repoRoot, slug)

@@ -249,3 +249,21 @@ func TestLatexmkArgsEngines(t *testing.T) {
 		t.Fatalf("unknown engine = %v, %q, %v; it must never reach latexmk", args, engine, err)
 	}
 }
+
+func TestLatexmkArgsWithoutShellEscape(t *testing.T) {
+	defer func(f func() []string) { userLatexmkRCFiles = f }(userLatexmkRCFiles)
+	userLatexmkRCFiles = func() []string { return nil }
+
+	args, _, err := latexmkArgs("main.tex", CompileOptions{Engine: "pdflatex", NoRC: true, NoShellEscape: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "-norc -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error -synctex=1 main.tex"
+	if got := strings.Join(args, " "); got != want {
+		t.Fatalf("args =\n %q\nwant\n %q", got, want)
+	}
+	plain, _, _ := latexmkArgs("main.tex", CompileOptions{})
+	if strings.Contains(strings.Join(plain, " "), "shell-escape") {
+		t.Fatalf("an ordinary project must not change: %q", plain)
+	}
+}

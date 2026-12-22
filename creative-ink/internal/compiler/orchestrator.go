@@ -237,6 +237,11 @@ type CompileOptions struct {
 	// (docs/MAP.md §4.6, step 3). The user's own rc files are still read,
 	// explicitly with -r: they are theirs.
 	NoRC bool
+	// NoShellEscape adds -no-shell-escape: projects created from a catalog
+	// template (docs/MAP.md §4.8) must not run \write18. latexmk passes it
+	// to the engine; only the user's own rc files, which are theirs, could
+	// still put -shell-escape after it.
+	NoShellEscape bool
 }
 
 type compileOptionsKey struct{}
@@ -270,8 +275,11 @@ func latexmkArgs(filename string, opts CompileOptions) ([]string, string, error)
 	default:
 		return nil, "", fmt.Errorf("motor TeX desconocido: %q", engine)
 	}
-	args := LatexmkRCArgs(opts)
-	return append(args, flag, "-interaction=nonstopmode", "-halt-on-error", "-synctex=1", filename), engine, nil
+	args := append(LatexmkRCArgs(opts), flag)
+	if opts.NoShellEscape {
+		args = append(args, "-no-shell-escape")
+	}
+	return append(args, "-interaction=nonstopmode", "-halt-on-error", "-synctex=1", filename), engine, nil
 }
 
 // LatexmkRCArgs are the rc-related latexmk arguments for opts: nothing, or

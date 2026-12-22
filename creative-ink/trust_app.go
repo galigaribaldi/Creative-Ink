@@ -59,14 +59,48 @@ func (a *App) trustInfoFor(dir string) core.TrustInfo {
 // trustInfo is the trust of the folder latexmk runs in now.
 func (a *App) trustInfo() core.TrustInfo { return a.trustInfoFor(a.trustDir()) }
 
-// compileOptionsFor tells latexmk whether to skip dir's rc files (-norc).
+// compileOptionsFor tells latexmk whether to skip dir's rc files (-norc)
+// and whether shell escape must be off (projects from a catalog template).
 func (a *App) compileOptionsFor(dir string) compiler.CompileOptions {
 	info := a.trustInfoFor(dir)
 	a.noteTrust(info, false)
+	fromCatalog, _ := a.templateOrigin(dir)
 	return compiler.CompileOptions{
-		Engine: a.configLayers().String(config.CompileEngine),
-		NoRC:   info.NeedsNoRC(),
+		Engine:        a.configLayers().String(config.CompileEngine),
+		NoRC:          info.NeedsNoRC(),
+		NoShellEscape: fromCatalog,
 	}
+}
+
+// errExternalTemplate: ⌘S, the Compilar button and the automatic
+// compilation never run latexmk in a project from a third-party catalog
+// (docs/MAP.md §4.8, decision 9); `ci compile` does.
+var errExternalTemplate = errors.New("las plantillas externas solo se compilan desde la Terminal CI: `ci compile rapido`")
+
+// templateOrigin reads the catalog origin (.creative-ink-meta "template")
+// of the open folder and of dir (the compile target's folder), and keeps
+// the most restrictive: a template inside a collection is still one.
+func (a *App) templateOrigin(dir string) (fromCatalog, external bool) {
+	folder, _ := a.workspace()
+	for _, d := range []string{folder, dir} {
+		if d == "" {
+			continue
+		}
+		meta, err := core.LoadProjectMeta(d)
+		if err != nil {
+			continue
+		}
+		fromCatalog = fromCatalog || meta.FromCatalog()
+		external = external || meta.ExternalTemplate()
+	}
+	return fromCatalog, external
+}
+
+// externalTemplate reports whether the compile target belongs to a project
+// from a third-party catalog.
+func (a *App) externalTemplate() bool {
+	_, external := a.templateOrigin(a.trustDir())
+	return external
 }
 
 // noteTrust remembers the trust seen for a folder. It emits

@@ -449,6 +449,9 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 			}
 			// Untrusted .latexmkrc (Perl code) → latexmk -norc (trust_app.go).
 			dir := filepath.Dir(a.compilingDoc)
+			if _, external := a.templateOrigin(dir); external {
+				return "", errExternalTemplate // only `ci compile` builds these
+			}
 			ctx = compiler.WithCompileOptions(ctx, a.compileOptionsFor(dir))
 			return compile(ctx, dir, filepath.Base(a.compilingDoc))
 		},
@@ -890,7 +893,8 @@ func (a *App) isOpenableProject(dir string) bool {
 	if root := a.repository(); root != "" {
 		rel, err := filepath.Rel(root, dir)
 		inside := err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-		if inside && !strings.HasPrefix(rel, core.MetaDirName) && rel != core.QuickDocsDirName {
+		if inside && !strings.HasPrefix(rel, core.MetaDirName) && rel != core.QuickDocsDirName &&
+			!core.InTemplateFolder(root, dir) {
 			return true
 		}
 	}
@@ -1302,14 +1306,18 @@ func (a *App) runInternalCommand(ctx context.Context, command, folder string, st
 func (a *App) ciEnv(runID int, output io.Writer) ci.Env {
 	target := a.compileTarget()
 	var rcArgs []string
+	noShellEscape := false
 	if target != "" {
-		rcArgs = compiler.LatexmkRCArgs(a.compileOptionsFor(filepath.Dir(target)))
+		opts := a.compileOptionsFor(filepath.Dir(target))
+		rcArgs = compiler.LatexmkRCArgs(opts)
+		noShellEscape = opts.NoShellEscape // catalog templates: never \write18
 	}
 	return ci.Env{
 		Target:        target,
 		Config:        ciConfig{a},
 		Trust:         ciTrust{a},
 		LatexmkRCArgs: rcArgs,
+		NoShellEscape: noShellEscape,
 		GuideDir:      a.guideDir(),
 		ShowGuide:     a.showGuide,
 		OpenTerminal:  a.OpenSystemTerminal,
@@ -1438,6 +1446,9 @@ func (a *App) RequestCompile(trigger string) bool {
 		if a.trustInfo().Status == core.TrustUntrusted {
 			return false // never compile on its own a folder whose .latexmkrc we doubt
 		}
+		if a.externalTemplate() {
+			return false // third-party template: only from the Terminal CI
+		}
 		return a.compiles.Request(compiler.TriggerAuto)
 	}
 	return false
@@ -1539,6 +1550,11 @@ func (a *App) setWorkspaceMode(folder, docPath, single string) error {
 	collection := a.location.Collection
 	a.mu.RUnlock()
 	changed := folder != current || single != prevSingle
+	// Last barrier for every way of opening a folder (⌘O, recents, drops,
+	// import in place, Save As): a template's master copy is never a project.
+	if changed && core.InTemplateFolder(a.repository(), folder) {
+		return core.ErrTemplateFolder
+	}
 	var release func()
 	if changed && folder != "" {
 		var err error

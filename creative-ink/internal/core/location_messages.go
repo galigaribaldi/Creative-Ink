@@ -39,6 +39,10 @@ const (
 	NoticeExternalGit = "external-git"
 	NoticeSynced      = "synced"
 	NoticeGitCopy     = "git-copy"
+	// NoticeTemplateCreated and NoticeTemplateExternal: projects created
+	// from a catalog template (docs/MAP.md §4.8, decisions 5, 9 and 14).
+	NoticeTemplateCreated  = "template-created"
+	NoticeTemplateExternal = "template-external"
 )
 
 // gitSaveSteps explain how to keep changes in git, from the Shell tab or
@@ -137,6 +141,32 @@ func SyncedNotice(service string) LocationNotice {
 		Text: fmt.Sprintf("%s subirá cada .aux, .log y .pdf de cada compilación, y puede bloquear archivos mientras "+
 			"LaTeX los escribe (errores raros o compilaciones lentas). Si pasa, trabaja en una carpeta local.", service),
 		Steps: []string{},
+	}
+}
+
+// TemplateCreatedNotice (light) is shown once, when a project has just been
+// created from an official catalog template: it was not compiled.
+func TemplateCreatedNotice() LocationNotice {
+	return LocationNotice{
+		ID:    NoticeTemplateCreated,
+		Level: NoticeInfo,
+		Title: "Proyecto creado desde una plantilla de Memorandum-tex",
+		Text: "Todavía no se compiló. Compílalo cuando quieras con ⌘S (Ctrl+S en Linux y Windows), el botón Compilar " +
+			"o `ci compile rapido`, o activa la compilación automática solo para este proyecto:",
+		Steps: []string{"ci config autocompile on --project"},
+	}
+}
+
+// TemplateExternalNotice (strong) is shown every time a project created
+// from a third-party catalog is opened: it only compiles from the Terminal CI.
+func TemplateExternalNotice() LocationNotice {
+	return LocationNotice{
+		ID:    NoticeTemplateExternal,
+		Level: NoticeWarning,
+		Title: "Plantilla externa",
+		Text: "Estás trabajando con una plantilla externa: se recomienda revisar el código antes de compilar. " +
+			"Este proyecto no se compila con ⌘S, el botón Compilar ni la compilación automática; solo desde la Terminal CI:",
+		Steps: []string{"ci compile rapido", "ci compile completo"},
 	}
 }
 

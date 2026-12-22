@@ -55,6 +55,9 @@ type Env struct {
 	// LatexmkRCArgs go before any latexmk arguments ("-norc -r …" when
 	// the folder's .latexmkrc is not trusted; nil otherwise).
 	LatexmkRCArgs []string
+	// NoShellEscape adds -no-shell-escape to every engine pass of `ci
+	// compile` (projects created from a catalog template, docs/MAP.md §4.8).
+	NoShellEscape bool
 	// BuildStarted / BuildFinished let the App keep the preview in sync
 	// (compile:started / compile:finished). On success (err == nil)
 	// BuildFinished runs under the compile lock, right after the build wrote
@@ -341,9 +344,13 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 	engine := configuredEngine(env.Config)
 	// -synctex=1 keeps PDF ↔ source navigation working after a manual build.
 	texPass := func(continueOnError bool, extra ...string) compiler.Pass {
+		args := []string{"-interaction=nonstopmode", "-synctex=1"}
+		if env.NoShellEscape {
+			args = append(args, "-no-shell-escape")
+		}
 		return compiler.Pass{
 			Tool:            engine,
-			Args:            append([]string{"-interaction=nonstopmode", "-synctex=1"}, extra...),
+			Args:            append(args, extra...),
 			ContinueOnError: continueOnError,
 		}
 	}

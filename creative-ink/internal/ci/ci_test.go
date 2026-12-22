@@ -492,3 +492,21 @@ func TestBibliographyToolAfterPass(t *testing.T) {
 	// A decisive main preamble still wins.
 	assert.Equal(t, "biber", bibliographyToolAfterPass(`\usepackage[backend=biber]{biblatex}`, base, time.Time{}))
 }
+
+func TestCatalogTemplatePassesNoShellEscape(t *testing.T) {
+	for _, line := range []string{"ci compile rapido", "ci compile completo", "ci compile borrador"} {
+		r := &recorder{}
+		env, _ := newEnv(t, r)
+		env.NoShellEscape = true
+		_, err := Run(context.Background(), line, env)
+		require.NoError(t, err, line)
+		for _, p := range r.passes {
+			if p.Tool == "bibtex" || p.Tool == "biber" {
+				assert.NotContains(t, p.Args, "-no-shell-escape", line)
+				continue
+			}
+			require.GreaterOrEqual(t, len(p.Args), 3, line)
+			assert.Equal(t, []string{"-interaction=nonstopmode", "-synctex=1", "-no-shell-escape"}, p.Args[:3], line)
+		}
+	}
+}

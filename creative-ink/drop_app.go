@@ -104,6 +104,9 @@ func (a *App) classifyDrop(x, y int, paths []string) (FileDropEvent, bool) {
 		return ev, true
 	}
 
+	if core.InTemplateFolder(root, path) {
+		return reject(core.ErrTemplateFolder.Error() + ".")
+	}
 	if !info.Mode().IsRegular() || !core.IsEditableFile(path) {
 		return reject("Solo se abren archivos de texto (.tex, .bib, .md…): " + ev.Name + " no lo es.")
 	}

@@ -240,7 +240,8 @@ func repositoryProjectOf(root, file string) string {
 	switch {
 	case len(parts) >= 3 && parts[0] == core.QuickDocsDirName:
 		return filepath.Join(root, parts[0], parts[1])
-	case len(parts) >= 2 && parts[0] != core.QuickDocsDirName && parts[0] != core.MetaDirName:
+	case len(parts) >= 2 && parts[0] != core.QuickDocsDirName && parts[0] != core.MetaDirName &&
+		!core.IsTemplateDirName(parts[0]):
 		return filepath.Join(root, parts[0])
 	}
 	return ""

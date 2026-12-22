@@ -29,7 +29,11 @@ import (
 const (
 	MetaDirName      = ".creative-ink"
 	QuickDocsDirName = "tmp-Workspaces"
-	quickDocPrefix   = "unnamed-tmp"
+	// OfficialTemplatesDirName and ExternalTemplatesDirName hold the master
+	// copies of catalog templates (docs/MAP.md §4.8): never opened as projects.
+	OfficialTemplatesDirName = "plantillas-Memorandum-tex"
+	ExternalTemplatesDirName = "plantillas-externas"
+	quickDocPrefix           = "unnamed-tmp"
 	// QuickDocMaxAge: quick documents untouched for longer are listed when a
 	// session starts. They are never deleted automatically.
 	QuickDocMaxAge = 8 * time.Hour
@@ -161,7 +165,7 @@ func newProjectDir(root, name string) (string, error) {
 	switch {
 	case slug == "":
 		return "", errors.New("el nombre del proyecto no tiene caracteres válidos")
-	case strings.EqualFold(slug, QuickDocsDirName) || strings.HasPrefix(slug, "."):
+	case IsReservedName(slug):
 		return "", fmt.Errorf("%q es un nombre reservado", slug)
 	}
 	dir := filepath.Join(root, slug)
@@ -174,8 +178,23 @@ func newProjectDir(root, name string) (string, error) {
 	return dir, nil
 }
 
+// IsReservedName reports whether name, at the repository's top level, is
+// one of the editor's own folders (hidden ones, tmp-Workspaces and the two
+// template folders), compared case-insensitively: no project can use it.
+func IsReservedName(name string) bool {
+	return strings.HasPrefix(name, ".") ||
+		strings.EqualFold(name, QuickDocsDirName) ||
+		IsTemplateDirName(name)
+}
+
+// IsTemplateDirName reports whether name is one of the template folders.
+func IsTemplateDirName(name string) bool {
+	return strings.EqualFold(name, OfficialTemplatesDirName) ||
+		strings.EqualFold(name, ExternalTemplatesDirName)
+}
+
 // ListProjects returns the project folders of the repository (every visible
-// subfolder except tmp-Workspaces), newest first.
+// subfolder except the reserved ones), newest first.
 func ListProjects(root string) ([]ProjectInfo, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -183,7 +202,7 @@ func ListProjects(root string) ([]ProjectInfo, error) {
 	}
 	projects := []ProjectInfo{}
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == QuickDocsDirName {
+		if !e.IsDir() || IsReservedName(e.Name()) {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())

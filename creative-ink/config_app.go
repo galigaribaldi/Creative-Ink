@@ -113,7 +113,8 @@ func (a *App) autoCompileEnabled() bool {
 func (a *App) compileOnOpen() {
 	// An untrusted .latexmkrc is never compiled on its own: the user decides
 	// first (banner or `ci trust`). Until then, the PDF on disk is shown.
-	if a.autoCompileEnabled() && a.trustInfo().Status != core.TrustUntrusted {
+	// A third-party template compiles only from the Terminal CI.
+	if a.autoCompileEnabled() && a.trustInfo().Status != core.TrustUntrusted && !a.externalTemplate() {
 		a.compiles.Request(compiler.TriggerAuto)
 		return
 	}
