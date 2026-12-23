@@ -14,6 +14,9 @@
   } from '@codemirror/view'
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands'
   import { bracketMatching, indentOnInput } from '@codemirror/language'
+  import { autocompletion, completionKeymap, acceptCompletion, closeBrackets } from '@codemirror/autocomplete'
+  import { latexCompletion, environmentCompletion, projectCompletion } from '../lib/latex-completions.js'
+  import { getCompletionIndex, refreshCompletionIndex } from '../lib/completion-index.svelte.js'
   import {
     search,
     searchKeymap,
@@ -87,7 +90,8 @@
     'replaced match on line $': 'coincidencia reemplazada en la línea $',
     'on line': 'en la línea',
     'Go to line': 'Ir a la línea',
-    go: 'ir'
+    go: 'ir',
+    'No completions': 'Sin sugerencias'
   }
 
   const LABELS = {
@@ -211,6 +215,7 @@
     try {
       // Go saves and answers at once with { saved }; it does not wait for latexmk.
       const result = await SaveContent(path, view.state.doc.toString())
+      if (result.affectsBuild) void refreshCompletionIndex()
       if (path === docFile) affects = result.affectsBuild
       // If the user typed during the save, status is already 'dirty': keep it.
       if (status === 'saving') status = 'saved'
@@ -281,6 +286,19 @@
         history(),
         indentOnInput(),
         bracketMatching(),
+        ...(isTeXPath(path) ? [
+          closeBrackets({ brackets: ['{'] }),
+          autocompletion({
+            override: [
+              (context) => environmentCompletion(context, getCompletionIndex()),
+              (context) => projectCompletion(context, getCompletionIndex(), workspace.fileTree, path),
+              (context) => latexCompletion(context, getCompletionIndex())
+            ],
+            activateOnTyping: true,
+            icons: false,
+            maxRenderedOptions: 50
+          })
+        ] : []),
         highlightSelectionMatches(),
         search({ top: true }),
         EditorState.phrases.of(PHRASES),
@@ -313,6 +331,7 @@
               return true
             }
           },
+          ...(isTeXPath(path) ? [{ key: 'Tab', run: acceptCompletion }, ...completionKeymap] : []),
           ...defaultKeymap,
           ...historyKeymap,
           ...searchKeymap,
@@ -330,6 +349,7 @@
 
   /** Shows `content` as the document `path`. setState fires no update listener (no autosave) and starts a fresh undo history for the file. */
   function load(path, content, target = '', affectsBuild = false) {
+    if (isTeXPath(path)) void refreshCompletionIndex()
     affects = affectsBuild
     clearTimeout(compileTimer) // OpenFile already queued a compile in Go
     compileTimer = null

@@ -164,8 +164,10 @@ type App struct {
 	importCancel context.CancelFunc
 	freeBytes    func(path string) (uint64, error)
 	// searchCancel stops the project search still running (SearchProject).
-	searchMu     sync.Mutex
-	searchCancel context.CancelFunc
+	searchMu         sync.Mutex
+	searchCancel     context.CancelFunc
+	completionMu     sync.Mutex
+	completionCancel context.CancelFunc
 	// launchInstance starts another app instance (NewWindow); injectable.
 	launchInstance func() error
 

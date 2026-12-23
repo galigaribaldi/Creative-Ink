@@ -102,7 +102,11 @@ const chrome = EditorView.theme({
     backgroundColor: 'var(--surface-raised)',
     color: 'var(--text-primary)',
     boxShadow: 'var(--shadow-overlay)'
-  }
+  },
+  '.cm-tooltip-autocomplete': { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--selection)', color: 'var(--text-primary)' },
+  '.cm-completionDetail': { color: 'var(--text-muted)' },
+  '.cm-completionMatchedText': { textDecoration: 'none', color: 'var(--text-primary)', fontWeight: '500' }
 })
 
 // Token types of the legacy modes (lib/languages.js) → tags → --syntax-*.
