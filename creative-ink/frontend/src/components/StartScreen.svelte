@@ -117,6 +117,8 @@
             bind:value={projectName}
             placeholder="Nombre del proyecto"
             aria-label="Nombre del proyecto"
+            autocomplete="off"
+            spellcheck="false"
             disabled={busy}
           />
           <span class="hint">Los espacios se convierten en «-» y se quitan los acentos del nombre de la carpeta.</span>

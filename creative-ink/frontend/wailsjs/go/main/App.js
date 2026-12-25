@@ -70,6 +70,10 @@ export function GetTerminalAppearance() {
   return window['go']['main']['App']['GetTerminalAppearance']();
 }
 
+export function GetWordCount() {
+  return window['go']['main']['App']['GetWordCount']();
+}
+
 export function GetWorkspace() {
   return window['go']['main']['App']['GetWorkspace']();
 }

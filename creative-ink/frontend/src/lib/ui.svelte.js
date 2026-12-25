@@ -64,6 +64,7 @@ function writePref(/** @type {string} */ key, /** @type {string} */ value) {
 }
 
 export const ui = $state({
+  spellcheck: readFlag('creative-ink.spellcheck', 'false') === 'true',
   sidebarOpen: false,
   /** Drawer width in px (setSidebarWidth). */
   sidebarWidth: readPref('sidebarWidth'),
@@ -278,4 +279,9 @@ export function toggleBottomSideBySide() {
 export function closeBottomPanel() {
   ui.bottomPanelOpen = false
   ui.bottomAutoOpened = false
+}
+
+export function toggleSpellcheck() {
+  ui.spellcheck = !ui.spellcheck
+  writePref('creative-ink.spellcheck', String(ui.spellcheck))
 }

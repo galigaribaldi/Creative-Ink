@@ -41,6 +41,8 @@ export function GetStartScreen():Promise<main.StartScreen>;
 
 export function GetTerminalAppearance():Promise<shell.Appearance>;
 
+export function GetWordCount():Promise<core.WordCount>;
+
 export function GetWorkspace():Promise<main.WorkspaceState>;
 
 export function ImportProject(arg1:main.ImportOptions):Promise<void>;

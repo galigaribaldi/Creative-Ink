@@ -686,6 +686,24 @@ export namespace core {
 	        this.source = source["source"];
 	    }
 	}
+	export class WordCount {
+	    root: string;
+	    words: number;
+	    files: number;
+	    truncated: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new WordCount(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.root = source["root"];
+	        this.words = source["words"];
+	        this.files = source["files"];
+	        this.truncated = source["truncated"];
+	    }
+	}
 
 }
 

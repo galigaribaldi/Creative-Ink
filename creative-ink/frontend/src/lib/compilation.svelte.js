@@ -24,10 +24,13 @@ export function adaptiveDelay(/** @type {number} */ durationMs) {
   return Math.max(BASE_COMPILE_DELAY_MS, durationMs * 2)
 }
 
+let diagnostics = $state.raw([])
 export const compilation = $state({
   /** @type {CompileStatus} */
   status: 'idle',
   logs: '',
+  get diagnostics() { return diagnostics },
+  set diagnostics(value) { diagnostics = value },
   durationMs: 0,
   // Immutable PDF snapshot to show (Go's pdfVersion). A new version reloads
   // the canvas; 0 = nothing compiled yet for this target.
@@ -72,6 +75,7 @@ export function listenCompileEvents() {
       // An obsolete automatic run was cancelled and the next one already
       // started (Go's bounded cancellation): stay in "compiling".
       if (result.canceled) return
+      if (!result.cached) compilation.diagnostics = (result.diagnostics || []).slice(0, 500)
       compilation.logs = result.logs
       compilation.cached = result.cached === true
 
@@ -127,6 +131,7 @@ export function showDocumentPreview() {
 export function resetCompilation() {
   compilation.status = 'idle'
   compilation.logs = ''
+  compilation.diagnostics = []
   compilation.durationMs = 0
   // A different target (another project or file): forget its PDF stamp and
   // start the adaptive trigger over ("paused" was for the heavy document).

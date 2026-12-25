@@ -40,6 +40,7 @@ import {
   toggleTerminals,
   togglePreview,
   toggleSidebar,
+  toggleSpellcheck,
   ui,
   ZOOM_STEP,
   zoomBy
@@ -665,6 +666,7 @@ const COMMANDS = {
   save: saveDocument,
   'save-as': saveAs,
   'toggle-sidebar': toggleSidebar,
+  'toggle-spellcheck': toggleSpellcheck,
   'toggle-terminal': () => toggleTerminals(),
   'split-editor': toggleSplitEditor,
   'mode-pdf': () => setEditorMode('pdf'),

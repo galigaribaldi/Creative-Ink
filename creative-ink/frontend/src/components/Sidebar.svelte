@@ -4,42 +4,10 @@
   import OutlinePanel from './OutlinePanel.svelte'
   import { tick } from 'svelte'
   import { MOVE_DRAG_TYPE, createInExplorer, moveInExplorer, openFolder, refreshWorkspace } from '../lib/actions.js'
-  import { setSidebarWidth, ui } from '../lib/ui.svelte.js'
+  import { ui } from '../lib/ui.svelte.js'
   import { baseName, workspace } from '../lib/workspace.svelte.js'
 
   const TITLES = { explorer: 'Explorador', search: 'Buscar', outline: 'Esquema' }
-
-  // ── Width: drag the right edge (←/→ with the keyboard, double click resets) ──
-  const DEFAULT_WIDTH = 260
-  /** @type {HTMLElement | undefined} */
-  let aside = $state()
-  let resizing = $state(false)
-  /** @param {PointerEvent} event */
-  function startResize(event) {
-    if (event.button !== 0 || !aside) return
-    event.preventDefault()
-    const left = aside.getBoundingClientRect().left
-    resizing = true
-    document.body.classList.add('resizing', 'resizing-col')
-    const onmove = (/** @type {PointerEvent} */ e) => setSidebarWidth(e.clientX - left)
-    const onup = (/** @type {PointerEvent} */ e) => {
-      resizing = false
-      document.body.classList.remove('resizing', 'resizing-col')
-      window.removeEventListener('pointermove', onmove)
-      window.removeEventListener('pointerup', onup)
-      setSidebarWidth(e.clientX - left, true)
-    }
-    window.addEventListener('pointermove', onmove)
-    window.addEventListener('pointerup', onup)
-  }
-  /** @param {KeyboardEvent} event */
-  function resizeKey(event) {
-    const step = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0
-    if (step) setSidebarWidth(ui.sidebarWidth + step, true)
-    else if (event.key === 'Home') setSidebarWidth(DEFAULT_WIDTH, true)
-    else return
-    event.preventDefault()
-  }
 
   let tree = $derived(workspace.fileTree)
   let canCreate = $derived(!!tree && !workspace.singleFile)
@@ -121,7 +89,7 @@
 
 <!-- Always mounted; hidden by the shell's zero-width column. `inert` keeps
      the collapsed drawer out of the tab order and the accessibility tree. -->
-<aside class="sidebar" aria-label={TITLES[ui.activeTool]} inert={!ui.sidebarOpen} bind:this={aside}>
+<aside class="sidebar" aria-label={TITLES[ui.activeTool]} inert={!ui.sidebarOpen}>
   <div class="content">
     <header>
       <span>{TITLES[ui.activeTool]}</span>
@@ -212,23 +180,6 @@
       <OutlinePanel />
     {/if}
   </div>
-  <!-- A focusable separator is an ARIA widget: it takes the keyboard. -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="resize"
-    class:resizing
-    role="separator"
-    aria-orientation="vertical"
-    aria-label="Ancho de la barra lateral"
-    aria-valuemin="180"
-    aria-valuemax="560"
-    aria-valuenow={ui.sidebarWidth}
-    tabindex="0"
-    title="Arrastra para cambiar el ancho · doble clic para restablecer"
-    onpointerdown={startResize}
-    onkeydown={resizeKey}
-    ondblclick={() => setSidebarWidth(DEFAULT_WIDTH, true)}
-  ></div>
 </aside>
 
 {#if ui.treeMenu}
@@ -256,25 +207,6 @@
   }
 
   /* Right edge: 5px hit area, the hairline only on hover or while dragging. */
-  .resize {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 5px;
-    cursor: col-resize;
-    touch-action: none;
-    background: transparent;
-    transition: background-color var(--transition);
-  }
-  .resize:hover,
-  .resize.resizing {
-    background: var(--border-strong);
-  }
-  .resize:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
 
   /* Closed: not painted at all once the slide ends (open shows it at once). */
   .sidebar[inert] {

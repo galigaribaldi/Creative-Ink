@@ -5,6 +5,7 @@
   import RepositorySetup from './components/RepositorySetup.svelte'
   import StartScreen from './components/StartScreen.svelte'
   import Sidebar from './components/Sidebar.svelte'
+  import SidebarResizer from './components/SidebarResizer.svelte'
   import Workspace from './components/Workspace.svelte'
   import {
     initWorkspace,
@@ -23,6 +24,7 @@
   import { ui } from './lib/ui.svelte.js'
   import { compileTarget, workspace } from './lib/workspace.svelte.js'
   import { refreshOutline } from './lib/outline.svelte.js'
+  import { refreshWordCount } from './lib/wordcount.svelte.js'
 
   const ACTIONBAR_WIDTH = '48px'
 
@@ -57,7 +59,7 @@
   $effect(() => {
     compileTarget()
     untrack(resetCompilation)
-    untrack(() => void refreshOutline())
+    untrack(() => { void refreshOutline(); void refreshWordCount() })
   })
 
   /**
@@ -123,6 +125,9 @@
   <main class="main">
     <Workspace />
   </main>
+  {#if ui.sidebarOpen}
+    <SidebarResizer />
+  {/if}
 </div>
 
 {#if ui.healthOpen}
@@ -148,6 +153,7 @@
 
 <style>
   .shell {
+    position: relative; /* anchors SidebarResizer on the sidebar edge */
     height: 100%;
     display: grid;
     grid-template-columns: var(--actionbar-w) var(--sidebar-w) minmax(0, 1fr);

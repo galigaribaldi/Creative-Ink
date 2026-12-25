@@ -37,6 +37,10 @@ const chrome = EditorView.theme({
   },
   '.cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket': { color: 'var(--danger)' },
   '.cm-specialChar': { color: 'var(--danger)' },
+  '.cm-lintRange-error': { backgroundImage: 'none', textDecoration: 'underline wavy var(--danger)' },
+  '.cm-lintRange-warning': { backgroundImage: 'none', textDecoration: 'underline wavy var(--warning)' },
+  '.cm-lint-marker-error': { color: 'var(--danger)' },
+  '.cm-lint-marker-warning': { color: 'var(--warning)' },
 
   // Gutter: no border, muted numbers, the active line a step brighter.
   '.cm-gutters': {

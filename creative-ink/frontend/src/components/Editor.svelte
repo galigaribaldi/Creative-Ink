@@ -15,6 +15,12 @@
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands'
   import { bracketMatching, indentOnInput, foldService, foldGutter, codeFolding, foldKeymap } from '@codemirror/language'
   import { latexFoldService } from '../lib/latex-folding.js'
+  import { lintGutter } from '@codemirror/lint'
+  import { applyCompileDiagnostics, compileDiagnostics, referenceLinter } from '../lib/latex-lint.js'
+  import { texSpellcheck } from '../lib/spellcheck.js'
+  import { countLatexWords } from '../lib/latex-words.js'
+  import { wordCount, refreshWordCount } from '../lib/wordcount.svelte.js'
+  import { environmentAt } from '../lib/latex-environment.js'
   import { definitionAt, resolveFile } from '../lib/latex-definition.js'
   import { autocompletion, completionKeymap, acceptCompletion, closeBrackets } from '@codemirror/autocomplete'
   import { latexCompletion, environmentCompletion, projectCompletion } from '../lib/latex-completions.js'
@@ -31,7 +37,7 @@
     gotoLine
   } from '@codemirror/search'
   import { LoadFile, OpenFile, RequestCompile, SaveContent } from '../../wailsjs/go/main/App.js'
-  import { UNTITLED_BLOCKS, closeTab, focusPane, markActiveDocument, registerEditor, openFile } from '../lib/actions.js'
+  import { UNTITLED_BLOCKS, closeTab, focusPane, markActiveDocument, registerEditor, openFile, runCommand } from '../lib/actions.js'
   import { compilation } from '../lib/compilation.svelte.js'
   import { config } from '../lib/config.svelte.js'
   import { editorTheme } from '../lib/editor-theme.js'
@@ -73,7 +79,8 @@
     'select-next': selectNextOccurrence,
     'goto-line': gotoLine,
     'toggle-comment': toggleComment,
-    'goto-definition': goToDefinition
+    'goto-definition': goToDefinition,
+    'rename-environment': renameEnvironment
   }
 
   // Spanish labels for the search panel and "go to line" dialog.
@@ -115,6 +122,10 @@
   let view = null
   // Read-only while there is no document or a file switch is in progress.
   const editability = new Compartment()
+  const spelling = new Compartment()
+  const spellAttributes = (enabled) => EditorView.contentAttributes.of(enabled ? { spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' } : { spellcheck: 'false' })
+  let selectionWords = $state(null)
+  let selectionTimer = null
 
   // ── Save bookkeeping (non-reactive: never rendered) ──────────────────────
   // docFile is the file whose text is in CodeMirror. Every save captures it
@@ -230,7 +241,7 @@
     try {
       // Go saves and answers at once with { saved }; it does not wait for latexmk.
       const result = await SaveContent(path, view.state.doc.toString())
-      if (result.affectsBuild) { void refreshCompletionIndex(); void refreshOutline() }
+      if (result.affectsBuild) { void refreshCompletionIndex(); void refreshOutline(); void refreshWordCount() }
       if (path === docFile) affects = result.affectsBuild
       // If the user typed during the save, status is already 'dirty': keep it.
       if (status === 'saving') status = 'saved'
@@ -309,6 +320,20 @@
     return true
   }
 
+  function renameEnvironment(v) {
+    if (!isTeXPath(docFile)) return false
+    const result = environmentAt(v.state.doc.toString(), v.state.selection.main.head)
+    if (!result) return false
+    if (!result.pair) {
+      showToast(`Este \\begin{${result.current.name}} no tiene su \\end`, 'warning')
+      return true
+    }
+    const ranges = [result.current, result.pair].sort((a, b) => a.from - b.from)
+      .map((token) => EditorSelection.range(token.from, token.to))
+    v.dispatch({ selection: EditorSelection.create(ranges) })
+    return true
+  }
+
   /** Selects the file of this pane ("" = none) in the shared state. */
   function select(path) {
     panes.files[paneId] = path
@@ -327,6 +352,10 @@
       doc,
       extensions: [
         lineNumbers(),
+        lintGutter(),
+        compileDiagnostics,
+        referenceLinter(() => isTeXPath(path) ? getCompletionIndex() : null),
+        spelling.of(spellAttributes(ui.spellcheck)),
         highlightActiveLineGutter(),
         highlightActiveLine(),
         highlightSpecialChars(),
@@ -339,6 +368,7 @@
         indentOnInput(),
         bracketMatching(),
         ...(isTeXPath(path) ? [
+          texSpellcheck,
           foldService.of(latexFoldService),
           foldGutter(),
           codeFolding(),
@@ -388,6 +418,7 @@
           },
           ...(isTeXPath(path) ? [{ key: 'Tab', run: acceptCompletion }, ...completionKeymap] : []),
           ...(isTeXPath(path) ? [{ key: 'F12', run: goToDefinition }] : []),
+          ...(isTeXPath(path) ? [{ key: 'F2', run: renameEnvironment }] : []),
           ...(isTeXPath(path) ? foldKeymap : []),
           ...defaultKeymap,
           ...historyKeymap,
@@ -399,6 +430,15 @@
         editorTheme,
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.every((tr) => tr.isUserEvent('external'))) { editSeq++; scheduleSave() }
+          if (update.selectionSet || update.docChanged) {
+            clearTimeout(selectionTimer)
+            const selection = update.state.selection.main
+            selectionWords = null
+            if (!selection.empty) {
+              const selectedState = update.state
+              selectionTimer = setTimeout(() => { selectionWords = countLatexWords(selectedState.sliceDoc(selection.from, selection.to)) }, 200)
+            }
+          }
           if (update.selectionSet && panes.focused === paneId) {
             clearTimeout(outlineTimer)
             const file = docFile
@@ -466,6 +506,7 @@
       if (conflictAffectsBuild) {
         void refreshOutline()
         void refreshCompletionIndex()
+        void refreshWordCount()
         if (config.autoCompile) void RequestCompile('auto')
       }
       conflictAffectsBuild = false
@@ -499,7 +540,7 @@
 
   /** Shows `content` as the document `path`. setState fires no update listener (no autosave) and starts a fresh undo history for the file. */
   function load(path, content, target = '', affectsBuild = false) {
-    if (isTeXPath(path)) { void refreshCompletionIndex(); void refreshOutline() }
+    if (isTeXPath(path)) { void refreshCompletionIndex(); void refreshOutline(); void refreshWordCount() }
     affects = affectsBuild
     clearTimeout(compileTimer) // OpenFile already queued a compile in Go
     compileTimer = null
@@ -518,6 +559,8 @@
     // What Go compiles now (a chapter of a collection: its document's main.tex).
     if (active && target) workspace.compileTargetPath = target
     adopt(path)
+    view.dispatch({ effects: spelling.reconfigure(spellAttributes(ui.spellcheck)) })
+    applyCompileDiagnostics(view, path, compilation.diagnostics)
     status = path ? 'saved' : 'empty'
     errorMsg = ''
     if (path) view.focus()
@@ -675,6 +718,7 @@
       unregister()
       clearTimeout(compileTimer)
       clearTimeout(outlineTimer)
+      clearTimeout(selectionTimer)
       clearTimeout(noticeTimer)
       switchSeq++ // abandon an in-flight switch
       if (dirty) flush() // persist edits still inside the debounce window
@@ -688,6 +732,16 @@
   $effect(() => {
     const reveal = sync.reveal
     if (reveal) untrack(() => reveal.file === docFile && revealLine(reveal.line, reveal.column, reveal.length))
+  })
+
+  $effect(() => {
+    const diagnostics = compilation.diagnostics
+    untrack(() => { if (view) applyCompileDiagnostics(view, docFile, diagnostics) })
+  })
+
+  $effect(() => {
+    const enabled = ui.spellcheck
+    untrack(() => { if (view) view.dispatch({ effects: spelling.reconfigure(spellAttributes(enabled)) }) })
   })
 
   // A heavy result pauses auto-compile, and `ci config autocompile off`
@@ -768,6 +822,10 @@
         Auto-compilación pausada (Documento pesado). Usa {SAVE_SHORTCUT} para compilar
       </span>
     {/if}
+    {#if isTeXPath(filePath)}
+      <span class="word-count" title="documento completo · {wordCount.files} archivos (sin comandos, comentarios ni matemáticas)">{selectionWords === null ? '' : `${selectionWords} de `}{wordCount.words} palabras</span>
+    {/if}
+    <button class="spelling" aria-pressed={ui.spellcheck} onclick={() => runCommand('toggle-spellcheck')}>Ortografía</button>
     <span class="status status-{status}" title={errorMsg}>{reloadNotice ? 'Recargado: cambió en disco' : LABELS[status]}</span>
   </footer>
 </div>
@@ -881,6 +939,10 @@
     white-space: nowrap;
     color: var(--text-secondary);
   }
+
+  .word-count { flex: 0 0 130px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spelling { color: var(--text-muted); background: transparent; border: 0; cursor: pointer; transition: color var(--transition), background-color var(--transition); }
+  .spelling:hover, .spelling[aria-pressed="true"] { color: var(--text-primary); background: var(--surface-hover); }
 
   .status {
     flex: 0 0 180px;
