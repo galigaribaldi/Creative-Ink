@@ -1,12 +1,13 @@
 <script>
   import FileTreeItem from './FileTreeItem.svelte'
   import SearchPanel from './SearchPanel.svelte'
+  import OutlinePanel from './OutlinePanel.svelte'
   import { tick } from 'svelte'
   import { MOVE_DRAG_TYPE, createInExplorer, moveInExplorer, openFolder, refreshWorkspace } from '../lib/actions.js'
   import { ui } from '../lib/ui.svelte.js'
   import { baseName, workspace } from '../lib/workspace.svelte.js'
 
-  const TITLES = { explorer: 'Explorador', search: 'Buscar' }
+  const TITLES = { explorer: 'Explorador', search: 'Buscar', outline: 'Esquema' }
 
   let tree = $derived(workspace.fileTree)
   let canCreate = $derived(!!tree && !workspace.singleFile)
@@ -175,6 +176,8 @@
       {/if}
     {:else if ui.activeTool === 'search'}
       <SearchPanel />
+    {:else if ui.activeTool === 'outline'}
+      <OutlinePanel />
     {/if}
   </div>
 </aside>

@@ -8,6 +8,16 @@ import (
 	"testing"
 )
 
+func TestBibEntryLines(t *testing.T) {
+	var lines []int
+	err := bibEntries(context.Background(), "\n@article{one, title={A\nB}}\n\n@book{two, title={C}}", func(_, _, _ string, line int) {
+		lines = append(lines, line)
+	})
+	if err != nil || len(lines) != 2 || lines[0] != 2 || lines[1] != 5 {
+		t.Fatalf("lines = %v, error = %v", lines, err)
+	}
+}
+
 func TestCompletionIndex(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) {
@@ -59,7 +69,9 @@ mail person@example.com between entries
 @article(second, title={A {nested  title} here})
 @book{last, title="Unclosed entry"`
 	var got []CompletionCitation
-	err := bibEntries(context.Background(), s, func(typ, key, title string) { got = append(got, CompletionCitation{Key: key, Type: typ, Title: title}) })
+	err := bibEntries(context.Background(), s, func(typ, key, title string, _ int) {
+		got = append(got, CompletionCitation{Key: key, Type: typ, Title: title})
+	})
 	if err != nil || len(got) != 3 || got[0].Key != "first" || got[0].Title != "" || got[1].Key != "second" || got[1].Title != "A nested title here" || got[2].Key != "last" || got[2].Title != "Unclosed entry" {
 		t.Fatalf("entries: %+v, %v", got, err)
 	}

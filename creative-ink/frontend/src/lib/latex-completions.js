@@ -63,7 +63,7 @@ export function latexCompletion(context, index = {}) {
   return { from: context.pos - match[0].length, options: [...unique.values()], validFor: /^\\[a-zA-Z]*$/ }
 }
 
-export function projectCompletion(context, index = {}, tree = null, path = '') {
+export function projectCompletion(context, index = {}, tree = null, path = '', target = '') {
   const line = context.state.doc.lineAt(context.pos)
   const before = line.text.slice(0, context.pos - line.from)
   if (/(^|[^\\])(?:\\\\)*%/.test(before)) return null
@@ -87,7 +87,7 @@ export function projectCompletion(context, index = {}, tree = null, path = '') {
   function visit(node) { if (!node) return; if (node.isDir) (node.children || []).forEach(visit); else files.push(node.path) }
   visit(tree)
   const normalize = (p) => p.replace(/\\/g, '/').split('/').filter(Boolean)
-  const base = normalize(path); base.pop()
+  const base = normalize(target || path); base.pop()
   const relative = (p) => { const parts = normalize(p); let i = 0; while (i < base.length && i < parts.length && base[i] === parts[i]) i++; return [...Array(base.length - i).fill('..'), ...parts.slice(i)].join('/') }
   return { from, options: files.filter((p) => command !== 'includegraphics' || /\.(png|jpe?g|gif|svg|pdf|eps)$/i.test(p)).map((p) => ({ label: /^(input|include)$/.test(command) ? relative(p).replace(/\.tex$/i, '') : relative(p), detail: 'archivo' })) }
 }

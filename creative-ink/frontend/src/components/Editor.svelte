@@ -13,10 +13,13 @@
     rectangularSelection
   } from '@codemirror/view'
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands'
-  import { bracketMatching, indentOnInput } from '@codemirror/language'
+  import { bracketMatching, indentOnInput, foldService, foldGutter, codeFolding, foldKeymap } from '@codemirror/language'
+  import { latexFoldService } from '../lib/latex-folding.js'
+  import { definitionAt, resolveFile } from '../lib/latex-definition.js'
   import { autocompletion, completionKeymap, acceptCompletion, closeBrackets } from '@codemirror/autocomplete'
   import { latexCompletion, environmentCompletion, projectCompletion } from '../lib/latex-completions.js'
   import { getCompletionIndex, refreshCompletionIndex } from '../lib/completion-index.svelte.js'
+  import { refreshOutline, outlineCursor } from '../lib/outline.svelte.js'
   import {
     search,
     searchKeymap,
@@ -28,7 +31,7 @@
     gotoLine
   } from '@codemirror/search'
   import { LoadFile, OpenFile, RequestCompile, SaveContent } from '../../wailsjs/go/main/App.js'
-  import { UNTITLED_BLOCKS, focusPane, markActiveDocument, registerEditor } from '../lib/actions.js'
+  import { UNTITLED_BLOCKS, focusPane, markActiveDocument, registerEditor, openFile } from '../lib/actions.js'
   import { compilation } from '../lib/compilation.svelte.js'
   import { config } from '../lib/config.svelte.js'
   import { editorTheme } from '../lib/editor-theme.js'
@@ -69,7 +72,8 @@
     'find-previous': findPrevious,
     'select-next': selectNextOccurrence,
     'goto-line': gotoLine,
-    'toggle-comment': toggleComment
+    'toggle-comment': toggleComment,
+    'goto-definition': goToDefinition
   }
 
   // Spanish labels for the search panel and "go to line" dialog.
@@ -128,6 +132,7 @@
   /** @type {Map<string, EditorState>} */
   const tabStates = new Map()
   let timer = null // pending save debounce
+  let outlineTimer = null
   let compileTimer = null // pending compile debounce
   let saving = false // a SaveContent call is in flight
   let pending = false // a save was requested while another was in flight
@@ -215,7 +220,7 @@
     try {
       // Go saves and answers at once with { saved }; it does not wait for latexmk.
       const result = await SaveContent(path, view.state.doc.toString())
-      if (result.affectsBuild) void refreshCompletionIndex()
+      if (result.affectsBuild) { void refreshCompletionIndex(); void refreshOutline() }
       if (path === docFile) affects = result.affectsBuild
       // If the user typed during the save, status is already 'dirty': keep it.
       if (status === 'saving') status = 'saved'
@@ -257,6 +262,43 @@
     view?.dispatch({ effects: editability.reconfigure(editabilityFor(canEdit)) })
   }
 
+  function goToDefinition(v) {
+    if (!isTeXPath(docFile)) return false
+    const cursor = v.state.selection.main.head
+    const line = v.state.doc.lineAt(cursor)
+    const definition = definitionAt(line.text, cursor - line.from)
+    if (!definition) return false
+    const { kind, name } = definition
+    const index = getCompletionIndex()
+    let target = null
+    if (kind === 'label') {
+      const lines = v.state.doc.toString().split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const clean = lines[i].replace(/(^|[^\\])(?:\\\\)*%.*/, '$1')
+        if ([...clean.matchAll(/\\label\{([^{}]+)\}/g)].some((m) => m[1] === name)) { target = { file: docFile, line: i + 1 }; break }
+      }
+      target ||= (index.labels || []).find((item) => item.name === name)
+    } else if (kind === 'cite') target = (index.citations || []).find((item) => item.key === name)
+    else {
+      const directory = (path) => path.replace(/[\\/][^\\/]*$/, '')
+      const file = resolveFile(name, kind, [directory(compileTarget() || docFile), directory(docFile)], workspace.fileTree)
+      if (file) target = { file, line: 1 }
+    }
+    if (target?.file && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(target.file)) {
+      // Index paths are relative with "/": join them with the folder's own separator (Windows) so the
+      // "one file never in two panes" comparison sees the same string as the tree.
+      const sep = workspace.currentFolderPath.includes('\\') ? '\\' : '/'
+      target = { ...target, file: `${workspace.currentFolderPath.replace(/[\\/]$/, '')}${sep}${target.file.replace(/\//g, sep)}` }
+    }
+    if (!target?.file) showToast(`No se encontró la definición de ${name}`, 'warning')
+    else if (/\.(?:png|jpe?g|gif|svg|pdf|eps)$/i.test(target.file)) showToast('No se puede abrir este archivo en el editor', 'warning')
+    else {
+      sync.reveal = { file: target.file, line: target.line || 1, column: 0, length: 0, nonce: Date.now() }
+      openFile(target.file)
+    }
+    return true
+  }
+
   /** Selects the file of this pane ("" = none) in the shared state. */
   function select(path) {
     panes.files[paneId] = path
@@ -287,11 +329,14 @@
         indentOnInput(),
         bracketMatching(),
         ...(isTeXPath(path) ? [
+          foldService.of(latexFoldService),
+          foldGutter(),
+          codeFolding(),
           closeBrackets({ brackets: ['{'] }),
           autocompletion({
             override: [
               (context) => environmentCompletion(context, getCompletionIndex()),
-              (context) => projectCompletion(context, getCompletionIndex(), workspace.fileTree, path),
+              (context) => projectCompletion(context, getCompletionIndex(), workspace.fileTree, path, compileTarget()),
               (context) => latexCompletion(context, getCompletionIndex())
             ],
             activateOnTyping: true,
@@ -332,6 +377,8 @@
             }
           },
           ...(isTeXPath(path) ? [{ key: 'Tab', run: acceptCompletion }, ...completionKeymap] : []),
+          ...(isTeXPath(path) ? [{ key: 'F12', run: goToDefinition }] : []),
+          ...(isTeXPath(path) ? foldKeymap : []),
           ...defaultKeymap,
           ...historyKeymap,
           ...searchKeymap,
@@ -342,6 +389,14 @@
         editorTheme,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) scheduleSave()
+          if (update.selectionSet && panes.focused === paneId) {
+            clearTimeout(outlineTimer)
+            const file = docFile
+            const line = update.state.doc.lineAt(update.state.selection.main.head).number
+            outlineTimer = setTimeout(() => {
+              if (panes.focused === paneId && docFile === file) Object.assign(outlineCursor, { file, line, pane: paneId })
+            }, 200)
+          }
         })
       ]
     })
@@ -349,7 +404,7 @@
 
   /** Shows `content` as the document `path`. setState fires no update listener (no autosave) and starts a fresh undo history for the file. */
   function load(path, content, target = '', affectsBuild = false) {
-    if (isTeXPath(path)) void refreshCompletionIndex()
+    if (isTeXPath(path)) { void refreshCompletionIndex(); void refreshOutline() }
     affects = affectsBuild
     clearTimeout(compileTimer) // OpenFile already queued a compile in Go
     compileTimer = null
@@ -518,6 +573,7 @@
     return () => {
       unregister()
       clearTimeout(compileTimer)
+      clearTimeout(outlineTimer)
       switchSeq++ // abandon an in-flight switch
       if (dirty) flush() // persist edits still inside the debounce window
       view?.destroy()

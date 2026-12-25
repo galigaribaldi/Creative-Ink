@@ -22,6 +22,7 @@
   import { listenShellEvents } from './lib/shells.svelte.js'
   import { ui } from './lib/ui.svelte.js'
   import { compileTarget, workspace } from './lib/workspace.svelte.js'
+  import { refreshOutline } from './lib/outline.svelte.js'
 
   const ACTIONBAR_WIDTH = '44px'
   const SIDEBAR_WIDTH = '240px'
@@ -57,6 +58,7 @@
   $effect(() => {
     compileTarget()
     untrack(resetCompilation)
+    untrack(() => void refreshOutline())
   })
 
   /**
@@ -98,6 +100,7 @@
     else if (key === 'n') command = shift ? 'new-window' : 'new-file'
     else if (key === 's') command = shift ? 'save-as' : 'save' // no "Save page" from the webview
     else if (key === 'f' && shift) command = 'search-project' // ⌘F stays CodeMirror's find
+    else if (key === 'o' && shift) command = 'show-outline'
     else if (key === 'b' && !shift) command = 'toggle-sidebar'
     else if (key === 'o' && !shift) command = 'open-folder'
     // ⇧⌘\ is CodeMirror's "go to matching bracket".

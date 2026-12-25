@@ -5,6 +5,7 @@
 //
 // Paths are absolute. Go validates every one against the open folder.
 import { refreshCompletionIndex } from './completion-index.svelte.js'
+import { refreshOutline } from './outline.svelte.js'
 
 /**
  * @typedef {{ name: string, path: string, isDir: boolean, editable: boolean, children?: FileNode[] }} FileNode
@@ -101,7 +102,7 @@ export function applyWorkspace(/** @type {WorkspaceState} */ state) {
   workspace.needsStart = state.needsStart
   workspace.repositoryPath = state.repositoryPath
   workspace.currentFolderPath = state.folderPath
-  if (folderChanged && state.folderPath) void refreshCompletionIndex()
+  if (folderChanged && state.folderPath) { void refreshCompletionIndex(); void refreshOutline() }
   workspace.fileTree = state.tree
   workspace.truncated = state.truncated
   workspace.texFilePath = state.texFilePath

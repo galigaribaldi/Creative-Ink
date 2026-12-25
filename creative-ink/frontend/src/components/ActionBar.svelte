@@ -79,6 +79,11 @@
       </svg>
     </button>
 
+    <button class:active={ui.sidebarOpen && ui.activeTool === 'outline'} onclick={() => toggleTool('outline')} aria-label="Esquema (⇧⌘O)" title="Esquema (⇧⌘O)" aria-pressed={ui.sidebarOpen && ui.activeTool === 'outline'}>
+      <!-- Lucide list-tree, ISC licence. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12h-8M21 6H8M21 18h-8M3 5v12a1 1 0 0 0 1 1h4M3 12h5" /></svg>
+    </button>
+
     <!-- The launcher: projects, recents, import, "Abrir otra carpeta…" (⌘O opens a folder directly). -->
     <button onclick={() => (ui.startOpen = true)} aria-label="Proyectos" title="Proyectos: inicio, recientes, importar y abrir carpeta ({MOD}O abre una carpeta)">
       <svg viewBox="0 0 24 24" aria-hidden="true">

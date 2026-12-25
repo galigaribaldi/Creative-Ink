@@ -168,6 +168,8 @@ type App struct {
 	searchCancel     context.CancelFunc
 	completionMu     sync.Mutex
 	completionCancel context.CancelFunc
+	outlineMu        sync.Mutex
+	outlineCancel    context.CancelFunc
 	// launchInstance starts another app instance (NewWindow); injectable.
 	launchInstance func() error
 

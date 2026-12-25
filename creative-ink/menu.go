@@ -71,9 +71,11 @@ func (a *App) buildMenu(goos string) *menu.Menu {
 		{"select-next", "Seleccionar la siguiente coincidencia", cmd("d")},
 		{},
 		{"goto-line", "Ir a la línea…", combo("g", keys.OptionOrAltKey)},
+		{"goto-definition", "Ir a la definición", keys.Key("F12")},
 		{"toggle-comment", "Comentar o descomentar líneas", cmd("/")},
 	})
 	a.addSubmenu(root, "Ver", []menuEntry{
+		{"show-outline", "Esquema", combo("o", keys.ShiftKey)},
 		{"toggle-sidebar", "Explorador", cmd("b")},
 		{"toggle-terminal", "Terminal CI", cmd("j")},
 		{"mode-pdf", "Modo: Solo PDF", nil},

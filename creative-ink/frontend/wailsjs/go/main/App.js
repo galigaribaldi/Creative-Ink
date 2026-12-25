@@ -42,8 +42,16 @@ export function CreateQuickDocument() {
   return window['go']['main']['App']['CreateQuickDocument']();
 }
 
+export function GetCompletionIndex() {
+  return window['go']['main']['App']['GetCompletionIndex']();
+}
+
 export function GetConfig() {
   return window['go']['main']['App']['GetConfig']();
+}
+
+export function GetOutline() {
+  return window['go']['main']['App']['GetOutline']();
 }
 
 export function GetProjectHealth() {

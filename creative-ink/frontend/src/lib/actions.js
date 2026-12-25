@@ -664,6 +664,7 @@ const COMMANDS = {
   'mode-minimal': () => setEditorMode('minimal'),
   'mode-multi': () => setEditorMode('multi'),
   'search-project': () => void import('./search.svelte.js').then((m) => m.focusSearch()),
+  'show-outline': () => { ui.activeTool = 'outline'; ui.sidebarOpen = true },
   'toggle-preview': togglePreview,
   'preview-side': swapPreview,
   'reset-layout': resetArrangement,
@@ -673,7 +674,7 @@ const COMMANDS = {
 }
 
 /** Commands run by CodeMirror itself (Editor.svelte `run`). */
-const EDITOR_COMMANDS = new Set(['find', 'find-next', 'find-previous', 'select-next', 'goto-line', 'toggle-comment'])
+const EDITOR_COMMANDS = new Set(['find', 'find-next', 'find-previous', 'select-next', 'goto-line', 'toggle-comment', 'goto-definition'])
 
 /** @param {string} id */
 export function runCommand(id) {

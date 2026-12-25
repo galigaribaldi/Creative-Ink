@@ -46,6 +46,9 @@ const chrome = EditorView.theme({
   },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 12px' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text-secondary)' },
+  '.cm-foldGutter': { color: 'var(--text-muted)' },
+  '.cm-foldGutter .cm-gutterElement:hover': { color: 'var(--text-secondary)' },
+  '.cm-foldPlaceholder': { color: 'var(--text-muted)', backgroundColor: 'var(--surface-active)', border: 'none', borderRadius: 'var(--radius-sm)' },
 
   // Search panel (⌘F) and "go to line" (⌥⌘G).
   '.cm-panels': {

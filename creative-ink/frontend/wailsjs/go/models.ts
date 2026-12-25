@@ -90,6 +90,95 @@ export namespace config {
 
 export namespace core {
 	
+	export class CompletionCitation {
+	    key: string;
+	    type: string;
+	    title: string;
+	    file: string;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CompletionCitation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.type = source["type"];
+	        this.title = source["title"];
+	        this.file = source["file"];
+	        this.line = source["line"];
+	    }
+	}
+	export class CompletionCommand {
+	    name: string;
+	    args: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CompletionCommand(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.args = source["args"];
+	    }
+	}
+	export class CompletionLabel {
+	    name: string;
+	    file: string;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CompletionLabel(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.file = source["file"];
+	        this.line = source["line"];
+	    }
+	}
+	export class CompletionIndex {
+	    labels: CompletionLabel[];
+	    citations: CompletionCitation[];
+	    commands: CompletionCommand[];
+	    environments: string[];
+	    truncated: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CompletionIndex(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.labels = this.convertValues(source["labels"], CompletionLabel);
+	        this.citations = this.convertValues(source["citations"], CompletionCitation);
+	        this.commands = this.convertValues(source["commands"], CompletionCommand);
+	        this.environments = source["environments"];
+	        this.truncated = source["truncated"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class ExternalRef {
 	    file: string;
 	    line: number;
@@ -226,6 +315,65 @@ export namespace core {
 	        this.canCopy = source["canCopy"];
 	        this.copyBlocked = source["copyBlocked"];
 	        this.notices = this.convertValues(source["notices"], LocationNotice);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class OutlineItem {
+	    level: number;
+	    kind: string;
+	    title: string;
+	    starred: boolean;
+	    file: string;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new OutlineItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.level = source["level"];
+	        this.kind = source["kind"];
+	        this.title = source["title"];
+	        this.starred = source["starred"];
+	        this.file = source["file"];
+	        this.line = source["line"];
+	    }
+	}
+	export class Outline {
+	    root: string;
+	    items: OutlineItem[];
+	    missing: string[];
+	    truncated: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Outline(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.root = source["root"];
+	        this.items = this.convertValues(source["items"], OutlineItem);
+	        this.missing = source["missing"];
+	        this.truncated = source["truncated"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

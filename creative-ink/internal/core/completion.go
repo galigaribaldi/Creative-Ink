@@ -24,6 +24,7 @@ type CompletionCitation struct {
 	Type  string `json:"type"`
 	Title string `json:"title"`
 	File  string `json:"file"`
+	Line  int    `json:"line"`
 }
 type CompletionCommand struct {
 	Name string `json:"name"`
@@ -45,7 +46,8 @@ func bibSpace(c byte) bool  { return c == ' ' || c == '\t' || c == '\n' || c == 
 func bibLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 // bibEntries scans complete entries without treating their contents as entries.
-func bibEntries(ctx context.Context, s string, emit func(string, string, string)) error {
+func bibEntries(ctx context.Context, s string, emit func(string, string, string, int)) error {
+	line, linePos := 1, 0
 	for i := 0; i < len(s); {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -54,6 +56,9 @@ func bibEntries(ctx context.Context, s string, emit func(string, string, string)
 			i++
 			continue
 		}
+		line += strings.Count(s[linePos:i], "\n")
+		linePos = i
+		entryLine := line
 		i++
 		start := i
 		for i < len(s) && bibLetter(s[i]) {
@@ -113,7 +118,7 @@ func bibEntries(ctx context.Context, s string, emit func(string, string, string)
 			if comma := strings.IndexByte(body, ','); comma >= 0 {
 				key := strings.TrimSpace(body[:comma])
 				if validCompletionName(key) {
-					emit(typ, key, bibTitle(body[comma+1:]))
+					emit(typ, key, bibTitle(body[comma+1:]), entryLine)
 				}
 			}
 		}
@@ -265,9 +270,9 @@ func buildCompletionIndex(ctx context.Context, root, only string, fileLimit, ite
 			return true
 		}
 		if ext == ".bib" {
-			return bibEntries(ctx, string(data), func(typ, key, title string) {
+			return bibEntries(ctx, string(data), func(typ, key, title string, line int) {
 				if add(seenCitations, key, len(r.Citations)) {
-					r.Citations = append(r.Citations, CompletionCitation{key, typ, title, rel})
+					r.Citations = append(r.Citations, CompletionCitation{key, typ, title, rel, line})
 				}
 			})
 		}
