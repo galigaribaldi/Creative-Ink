@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,8 @@ const (
 	// EventWorkspaceChanged carries a WorkspaceChangedEvent: files or folders
 	// were created, removed or renamed outside the app.
 	EventWorkspaceChanged = "workspace:changed"
+	// EventFileChanged carries a FileChangedEvent.
+	EventFileChanged = "file:changed"
 	// EventConfigChanged carries a ConfigChangedEvent (config service).
 	EventConfigChanged = "config:changed"
 	// EventProjectHealth carries a core.ProjectHealth: the large-project
@@ -79,6 +82,19 @@ var (
 // App is the single IPC facade exposed to the frontend.
 // Every exported method becomes a Wails binding (window.go.main.App.*).
 // Business logic lives in internal/*; App only coordinates and delegates.
+type knownFile struct {
+	hash    [32]byte
+	removed bool
+	version uint64
+}
+
+type FileChangedEvent struct {
+	Folder       string `json:"folder"`
+	Path         string `json:"path"`
+	Removed      bool   `json:"removed"`
+	AffectsBuild bool   `json:"affectsBuild"`
+}
+
 type App struct {
 	ctx      context.Context
 	files    *core.FileManager
@@ -194,7 +210,9 @@ type App struct {
 	lastTrust core.TrustInfo
 
 	// watchFolder starts a filesystem watcher (nil in tests = no watching).
-	watchFolder func(root string, onChange func()) (io.Closer, error)
+	watchFolder func(root string, onChange func(), onFileChange func(string)) (io.Closer, error)
+	knownFiles  map[string]knownFile
+	knownOrder  []string
 	// watchMu guards watcher and treeSig.
 	watchMu sync.Mutex
 	watcher io.Closer
@@ -400,8 +418,8 @@ func NewApp() *App {
 	a.pickFolder = a.dialogPickFolder
 	a.pickSavePath = a.dialogPickSavePath
 	a.pickNewPath = a.dialogPickNewPath
-	a.watchFolder = func(root string, onChange func()) (io.Closer, error) {
-		return core.WatchFolder(root, core.WatchDebounce, onChange)
+	a.watchFolder = func(root string, onChange func(), onFileChange func(string)) (io.Closer, error) {
+		return core.WatchFolder(root, core.WatchDebounce, onChange, 200*time.Millisecond, onFileChange)
 	}
 	a.quit = a.quitWails
 	a.confirmQuit = a.dialogConfirmQuit
@@ -959,6 +977,7 @@ func (a *App) OpenFile(path string) (OpenedFile, error) {
 	if a.compileTarget() != "" {
 		a.compileOnOpen()
 	}
+	a.rememberFile(folder, clean, content)
 	target := a.compileTarget()
 	return OpenedFile{Path: clean, Content: content, CompileTarget: target, AffectsBuild: core.AffectsBuild(target, clean)}, nil
 }
@@ -972,6 +991,7 @@ func (a *App) LoadFile(path string) (OpenedFile, error) {
 	if err != nil {
 		return OpenedFile{}, err
 	}
+	a.rememberFile(folder, clean, content)
 	return OpenedFile{Path: clean, Content: content, AffectsBuild: core.AffectsBuild(a.compileTarget(), clean)}, nil
 }
 
@@ -1058,6 +1078,7 @@ func (a *App) SaveContent(path string, content string) (SaveResult, error) {
 	if err := a.files.SaveDocument(content, clean); err != nil {
 		return SaveResult{}, err
 	}
+	a.rememberFile(folder, clean, content)
 	a.scheduleHealthCheck() // debounced: a file may have grown past a limit
 	return SaveResult{Saved: true, AffectsBuild: core.AffectsBuild(a.compileTarget(), clean)}, nil
 }
@@ -1129,6 +1150,7 @@ func (a *App) saveAs(content, defaultName, defaultExt string, normalize bool) (W
 	if err := a.setWorkspace(folder, target); err != nil {
 		return WorkspaceState{}, err
 	}
+	a.rememberFile(folder, target, content)
 	if a.compileTarget() != "" {
 		a.compileOnOpen()
 	}
@@ -1578,6 +1600,8 @@ func (a *App) setWorkspaceMode(folder, docPath, single string) error {
 	a.mu.Lock()
 	a.folder, a.docPath = folder, docPath
 	if changed {
+		a.knownFiles = nil
+		a.knownOrder = nil
 		a.mainFile = main
 		a.texDoc, a.texTarget = "", ""
 		a.location = location
@@ -1636,7 +1660,7 @@ func (a *App) restartWatcher() {
 	if tree, truncated, err := core.ScanTree(folder); err == nil {
 		a.treeSig = core.TreeSignature(tree, truncated)
 	}
-	w, err := a.watchFolder(folder, func() { a.onFolderChanged(folder) })
+	w, err := a.watchFolder(folder, func() { a.onFolderChanged(folder) }, func(path string) { a.onFileChanged(folder, path) })
 	if err != nil {
 		// Not fatal: the explorer still has its manual refresh button.
 		log.Printf("[watcher] no se vigilará %q: %v", folder, err)
@@ -1676,6 +1700,65 @@ func (a *App) onFolderChanged(folder string) {
 		a.emit(EventWorkspaceChanged, WorkspaceChangedEvent{Folder: folder})
 		a.scheduleHealthCheck()
 	}
+}
+
+// rememberFile records the content delivered to or saved by the editor.
+func (a *App) rememberFile(folder, path, content string) {
+	hash := sha256.Sum256([]byte(content))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.folder != folder {
+		return
+	}
+	if a.knownFiles == nil {
+		a.knownFiles = make(map[string]knownFile)
+	}
+	old, exists := a.knownFiles[path]
+	if !exists {
+		if len(a.knownOrder) == 256 {
+			delete(a.knownFiles, a.knownOrder[0])
+			a.knownOrder = a.knownOrder[1:]
+		}
+		a.knownOrder = append(a.knownOrder, path)
+	}
+	a.knownFiles[path] = knownFile{hash: hash, version: old.version + 1}
+}
+
+// onFileChanged reads without holding the workspace lock and discards stale reads.
+func (a *App) onFileChanged(folder, path string) {
+	a.mu.RLock()
+	old, known := a.knownFiles[path]
+	current := a.folder == folder
+	a.mu.RUnlock()
+	if !current || !known {
+		return
+	}
+	file, err := os.Open(path)
+	removed := errors.Is(err, os.ErrNotExist)
+	var hash [32]byte
+	if err == nil {
+		h := sha256.New()
+		_, err = io.Copy(h, file)
+		_ = file.Close()
+		if err == nil {
+			copy(hash[:], h.Sum(nil))
+		}
+	}
+	a.mu.Lock()
+	latest, exists := a.knownFiles[path]
+	if a.folder != folder || !exists || latest != old {
+		a.mu.Unlock()
+		return
+	}
+	if err == nil && !old.removed && hash == old.hash || removed && old.removed {
+		a.mu.Unlock()
+		return
+	}
+	if err == nil || removed {
+		a.knownFiles[path] = knownFile{hash: hash, removed: removed, version: old.version + 1}
+	}
+	a.mu.Unlock()
+	a.emit(EventFileChanged, FileChangedEvent{Folder: folder, Path: path, Removed: removed, AffectsBuild: core.AffectsBuild(a.compileTarget(), path)})
 }
 
 // loadMainFile returns the valid main file stored in folder's meta, or "".

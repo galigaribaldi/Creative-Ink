@@ -554,7 +554,7 @@ func TestWorkspaceChangedOnlyWhenTheTreeChanges(t *testing.T) {
 	a, events := newTestApp(t, okCompile)
 	var onChange func()
 	watchers := []*fakeWatcher{}
-	a.watchFolder = func(root string, cb func()) (io.Closer, error) {
+	a.watchFolder = func(root string, cb func(), fileCB func(string)) (io.Closer, error) {
 		onChange = cb
 		w := &fakeWatcher{}
 		watchers = append(watchers, w)
@@ -1713,4 +1713,51 @@ func TestSaveAsIntoABroadFolderIsRejectedBeforeWriting(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "nothing is written")
 	folder, _ := a.workspace()
 	assert.Equal(t, st.FolderPath, folder)
+}
+
+func TestFileChangedTracksKnownContent(t *testing.T) {
+	a, events := newTestApp(t, okCompile)
+	folder, path := a.workspace()
+	if _, err := a.LoadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	a.onFileChanged(folder, path)
+	a.onFileChanged(folder, filepath.Join(folder, "unknown.tex"))
+	a.onFileChanged(filepath.Join(folder, "old"), path)
+	select {
+	case ev := <-events:
+		t.Fatalf("unexpected event: %+v", ev)
+	default:
+	}
+	if _, err := a.SaveContent(path, "saved"); err != nil {
+		t.Fatal(err)
+	}
+	a.onFileChanged(folder, path)
+	select {
+	case ev := <-events:
+		t.Fatalf("save echo: %+v", ev)
+	default:
+	}
+	if err := os.WriteFile(path, []byte{0xff}, 0644); err != nil {
+		t.Fatal(err)
+	}
+	a.onFileChanged(folder, path)
+	ev := nextEvent(t, events)
+	if ev.name != EventFileChanged || ev.data[0].(FileChangedEvent).Removed {
+		t.Fatalf("change: %+v", ev)
+	}
+	a.onFileChanged(folder, path)
+	select {
+	case ev := <-events:
+		t.Fatalf("duplicate: %+v", ev)
+	default:
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	a.onFileChanged(folder, path)
+	ev = nextEvent(t, events)
+	if ev.name != EventFileChanged || !ev.data[0].(FileChangedEvent).Removed {
+		t.Fatalf("removal: %+v", ev)
+	}
 }

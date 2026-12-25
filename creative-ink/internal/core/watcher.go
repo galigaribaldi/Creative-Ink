@@ -28,18 +28,20 @@ const maxWatchedDirs = 256
 // removed or renamed) inside a folder and its subfolders. It has no Wails
 // dependency: the App decides what to do in onChange.
 type FolderWatcher struct {
-	root      string
-	watcher   *fsnotify.Watcher
-	debounce  time.Duration
-	onChange  func()
-	done      chan struct{}
-	stopped   sync.WaitGroup
-	closeOnce sync.Once
+	root         string
+	watcher      *fsnotify.Watcher
+	debounce     time.Duration
+	onChange     func()
+	onFileChange func(string)
+	fileDebounce time.Duration
+	done         chan struct{}
+	stopped      sync.WaitGroup
+	closeOnce    sync.Once
 }
 
 // WatchFolder starts watching root. onChange runs on the watcher goroutine,
 // at most once per debounce window, after relevant events settle.
-func WatchFolder(root string, debounce time.Duration, onChange func()) (*FolderWatcher, error) {
+func WatchFolder(root string, debounce time.Duration, onChange func(), fileDebounce time.Duration, onFileChange func(string)) (*FolderWatcher, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("start watcher: %w", err)
@@ -50,11 +52,13 @@ func WatchFolder(root string, debounce time.Duration, onChange func()) (*FolderW
 	}
 
 	fw := &FolderWatcher{
-		root:     root,
-		watcher:  w,
-		debounce: debounce,
-		onChange: onChange,
-		done:     make(chan struct{}),
+		root:         root,
+		watcher:      w,
+		debounce:     debounce,
+		onChange:     onChange,
+		onFileChange: onFileChange,
+		fileDebounce: fileDebounce,
+		done:         make(chan struct{}),
 	}
 	fw.addSubdirs(root, 1)
 
@@ -120,6 +124,10 @@ func (fw *FolderWatcher) loop() {
 	timer := time.NewTimer(fw.debounce)
 	timer.Stop()
 	pending := false
+	filePending := make(map[string]time.Time)
+	fileTimer := time.NewTimer(time.Hour)
+	fileTimer.Stop()
+	defer fileTimer.Stop()
 
 	for {
 		select {
@@ -130,6 +138,16 @@ func (fw *FolderWatcher) loop() {
 		case ev, ok := <-fw.watcher.Events:
 			if !ok {
 				return
+			}
+			if fw.onFileChange != nil && isRelevantFileEvent(fw.root, ev) {
+				filePending[filepath.Clean(ev.Name)] = time.Now().Add(fw.fileDebounce)
+				var next time.Time
+				for _, deadline := range filePending {
+					if next.IsZero() || deadline.Before(next) {
+						next = deadline
+					}
+				}
+				fileTimer.Reset(time.Until(next))
 			}
 			if !isRelevantEvent(ev) {
 				continue
@@ -158,6 +176,21 @@ func (fw *FolderWatcher) loop() {
 				timer.Reset(fw.debounce)
 			}
 
+		case <-fileTimer.C:
+			now := time.Now()
+			var next time.Time
+			for path, deadline := range filePending {
+				if !deadline.After(now) {
+					delete(filePending, path)
+					fw.onFileChange(path)
+				} else if next.IsZero() || deadline.Before(next) {
+					next = deadline
+				}
+			}
+			if !next.IsZero() {
+				fileTimer.Reset(time.Until(next))
+			}
+
 		case <-timer.C:
 			if pending {
 				pending = false
@@ -165,6 +198,23 @@ func (fw *FolderWatcher) loop() {
 			}
 		}
 	}
+}
+
+// isRelevantFileEvent filters paths before scheduling content notifications.
+func isRelevantFileEvent(root string, ev fsnotify.Event) bool {
+	if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) == 0 {
+		return false
+	}
+	rel, err := filepath.Rel(root, ev.Name)
+	if err != nil || rel == "." || filepath.IsAbs(rel) {
+		return false
+	}
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == ".." || isIgnoredEntry(part, false) {
+			return false
+		}
+	}
+	return IsEditableFile(ev.Name)
 }
 
 // isRelevantEvent keeps only structural changes to entries the explorer

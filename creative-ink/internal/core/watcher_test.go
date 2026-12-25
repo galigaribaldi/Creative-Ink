@@ -18,7 +18,7 @@ func startWatcher(t *testing.T, dir string) (*atomic.Int32, chan struct{}) {
 	fw, err := WatchFolder(dir, testDebounce, func() {
 		calls.Add(1)
 		changed <- struct{}{}
-	})
+	}, testDebounce, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestWatcherFollowsNewSubfolders(t *testing.T) {
 }
 
 func TestWatcherCloseIsIdempotent(t *testing.T) {
-	fw, err := WatchFolder(t.TempDir(), testDebounce, func() {})
+	fw, err := WatchFolder(t.TempDir(), testDebounce, func() {}, testDebounce, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +142,45 @@ func TestTreeSignature(t *testing.T) {
 	tree3, tr3, _ := ScanTree(dir)
 	if TreeSignature(tree1, tr1) == TreeSignature(tree3, tr3) {
 		t.Fatal("a new visible file must change the signature")
+	}
+}
+
+func TestWatcherFileChangesDebounceAndFilter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.tex")
+	write(t, path)
+	changes := make(chan string, 16)
+	fw, err := WatchFolder(dir, testDebounce, func() {}, 40*time.Millisecond, func(path string) { changes <- path })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Close()
+	for i := 0; i < 5; i++ {
+		write(t, path)
+	}
+	write(t, filepath.Join(dir, ".hidden.tex"))
+	select {
+	case got := <-changes:
+		if got != path {
+			t.Fatalf("path = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing change")
+	}
+	select {
+	case got := <-changes:
+		t.Fatalf("extra change: %s", got)
+	case <-time.After(120 * time.Millisecond):
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-changes:
+		if got != path {
+			t.Fatal(got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing removal")
 	}
 }
