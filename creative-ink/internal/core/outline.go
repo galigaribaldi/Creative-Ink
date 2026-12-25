@@ -165,24 +165,10 @@ func buildOutline(ctx context.Context, folder, root string, maxDepth, maxFiles, 
 				break
 			}
 			if cmd == "input" || cmd == "include" || cmd == "subfile" {
-				name := strings.TrimSpace(arg)
-				// A macro (\ColorTema) or a parameter (#1) is only known when TeX runs: skip it, it is not missing.
-				if name == "" || strings.ContainsAny(name, "\\#") {
+				if strings.TrimSpace(arg) == "" || strings.ContainsAny(arg, "\\#") {
 					continue
 				}
-				if filepath.Ext(name) == "" {
-					name += ".tex"
-				}
-				found := ""
-				for _, base := range []string{filepath.Dir(r.Root), filepath.Dir(path)} {
-					candidate, e := ResolveInFolder(folder, filepath.Join(base, name))
-					if e == nil {
-						if st, e := os.Stat(candidate); e == nil && st.Mode().IsRegular() {
-							found = candidate
-							break
-						}
-					}
-				}
+				found := resolveOutlineInclude(folder, r.Root, path, arg)
 				if found == "" {
 					r.Missing = append(r.Missing, strings.TrimSpace(arg))
 				} else if e := visit(found, depth+1); e != nil {
@@ -213,4 +199,24 @@ func buildOutline(ctx context.Context, folder, root string, maxDepth, maxFiles, 
 	}
 	err = visit(resolved, 0)
 	return r, err
+}
+
+// resolveOutlineInclude applies the same project boundary and search order to TeX includes.
+func resolveOutlineInclude(folder, root, path, arg string) string {
+	name := strings.TrimSpace(arg)
+	if name == "" || strings.ContainsAny(name, "\\#") {
+		return ""
+	}
+	if filepath.Ext(name) == "" {
+		name += ".tex"
+	}
+	for _, base := range []string{filepath.Dir(root), filepath.Dir(path)} {
+		candidate, err := ResolveInFolder(folder, filepath.Join(base, name))
+		if err == nil {
+			if st, err := os.Stat(candidate); err == nil && st.Mode().IsRegular() {
+				return candidate
+			}
+		}
+	}
+	return ""
 }

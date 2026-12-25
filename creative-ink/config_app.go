@@ -133,7 +133,7 @@ func (a *App) showCachedPreview(target string) {
 		return // never compiled: the preview keeps its hint
 	}
 	event := CompileFinishedEvent{
-		Result: compiler.Result{Success: true, Logs: cachedPreviewNote},
+		Result: compiler.Result{Success: true, Logs: cachedPreviewNote, Diagnostics: []compiler.Diagnostic{}},
 		File:   target,
 		Cached: true,
 	}

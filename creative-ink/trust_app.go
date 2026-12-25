@@ -60,11 +60,23 @@ func (a *App) trustInfoFor(dir string) core.TrustInfo {
 func (a *App) trustInfo() core.TrustInfo { return a.trustInfoFor(a.trustDir()) }
 
 // compileOptionsFor tells latexmk whether to skip dir's rc files (-norc).
-func (a *App) compileOptionsFor(dir string) compiler.CompileOptions {
+func (a *App) compileOptionsFor(dir string, targets ...string) compiler.CompileOptions {
 	info := a.trustInfoFor(dir)
 	a.noteTrust(info, false)
+	target := a.compileTarget()
+	if len(targets) > 0 {
+		target = targets[0]
+	}
+	layers := a.configLayers()
+	key, _ := config.Lookup(config.CompileEngine)
+	entry := layers.Resolve(key)
+	project := ""
+	if entry.Scope == config.ScopeProject {
+		project, _ = entry.Value.(string)
+	}
+	engine, _ := core.ChooseEngine(project, core.MagicEngine(target), layers.String(config.CompileEngine), string(entry.Scope))
 	return compiler.CompileOptions{
-		Engine: a.configLayers().String(config.CompileEngine),
+		Engine: engine,
 		NoRC:   info.NeedsNoRC(),
 	}
 }

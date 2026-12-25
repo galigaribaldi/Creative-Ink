@@ -1416,6 +1416,20 @@ func TestCompileOptionsForUsesProjectEngineOverUser(t *testing.T) {
 	assert.Equal(t, "lualatex", opts.Engine)
 }
 
+func TestCompileOptionsForMagicTarget(t *testing.T) {
+	a, _ := newTestApp(t, okCompile)
+	folder, _ := a.workspace()
+	target := filepath.Join(folder, "magic.tex")
+	require.NoError(t, os.WriteFile(target, []byte("% !TEX program = pdflatex\n"), 0600))
+	assert.Equal(t, "pdflatex", a.compileOptionsFor(folder, target).Engine)
+	require.NoError(t, os.WriteFile(target, []byte("% !TEX program = lualatex\n"), 0600))
+	assert.Equal(t, "lualatex", a.compileOptionsFor(folder, target).Engine)
+	require.NoError(t, core.SaveProjectMeta(folder, core.ProjectMeta{
+		Config: map[string]json.RawMessage{config.CompileEngine: config.Encode("xelatex")},
+	}))
+	assert.Equal(t, "xelatex", a.compileOptionsFor(folder, target).Engine)
+}
+
 func TestAppVersion(t *testing.T) {
 	assert.Equal(t, "1.0.0", AppVersion)
 }

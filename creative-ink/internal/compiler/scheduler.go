@@ -11,9 +11,10 @@ import (
 // Result is the outcome of one compilation, sent to the frontend as the
 // payload of the "compile:finished" event.
 type Result struct {
-	Success    bool   `json:"success"`
-	Logs       string `json:"logs"`
-	DurationMs int64  `json:"durationMs"`
+	Success     bool         `json:"success"`
+	Logs        string       `json:"logs"`
+	DurationMs  int64        `json:"durationMs"`
+	Diagnostics []Diagnostic `json:"diagnostics"`
 	// Canceled: an automatic run was stopped because a newer request made it
 	// obsolete. Another run follows at once; the UI keeps "compiling".
 	Canceled bool `json:"canceled"`
@@ -200,6 +201,9 @@ func (s *Scheduler) runOnce(trigger Trigger, protected bool) (canceled bool) {
 		s.mu.Unlock()
 		if canceled {
 			res = Result{Canceled: true, Logs: "Compilación cancelada: había una versión más reciente."}
+		}
+		if res.Diagnostics == nil {
+			res.Diagnostics = []Diagnostic{}
 		}
 		res.DurationMs = elapsed.Milliseconds()
 		// After Close the frontend is going away: do not notify it.

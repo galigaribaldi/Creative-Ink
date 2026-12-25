@@ -186,6 +186,8 @@ type App struct {
 	completionCancel context.CancelFunc
 	outlineMu        sync.Mutex
 	outlineCancel    context.CancelFunc
+	wordCountMu      sync.Mutex
+	wordCountCancel  context.CancelFunc
 	// launchInstance starts another app instance (NewWindow); injectable.
 	launchInstance func() error
 
@@ -221,7 +223,8 @@ type App struct {
 	// compilingDoc is the document of the compilation in progress. It is only
 	// touched by the scheduler's worker goroutine (OnStarted → compile →
 	// OnFinished run sequentially there), so it needs no lock.
-	compilingDoc string
+	compilingDoc     string
+	compilingStarted time.Time
 }
 
 // SaveResult is what the frontend receives after every save. Compilation is
@@ -471,7 +474,7 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 			}
 			// Untrusted .latexmkrc (Perl code) → latexmk -norc (trust_app.go).
 			dir := filepath.Dir(a.compilingDoc)
-			ctx = compiler.WithCompileOptions(ctx, a.compileOptionsFor(dir))
+			ctx = compiler.WithCompileOptions(ctx, a.compileOptionsFor(dir, a.compilingDoc))
 			return compile(ctx, dir, filepath.Base(a.compilingDoc))
 		},
 		compiler.Hooks{
@@ -480,9 +483,16 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 				// requests always compile the latest one. With a main file set,
 				// that is the main file, whatever chapter is being edited.
 				a.compilingDoc = a.compileTarget()
+				a.compilingStarted = time.Now()
 				a.emit(EventCompileStarted, CompileStartedEvent{File: a.compilingDoc})
 			},
 			OnFinished: func(r compiler.Result) {
+				if !r.Canceled && a.compilingDoc != "" {
+					compiler.WithCompileLock(func() {
+						folder, _ := a.workspace()
+						r.Diagnostics = freshDiagnostics(a.compilingDoc, folder, a.compilingStarted)
+					})
+				}
 				event := CompileFinishedEvent{Result: r, File: a.compilingDoc}
 				// Canceled: a newer request made it obsolete and the next run
 				// starts at once; nothing to publish.
@@ -1327,6 +1337,7 @@ func (a *App) runInternalCommand(ctx context.Context, command, folder string, st
 // that keep the preview in sync with manual builds.
 func (a *App) ciEnv(runID int, output io.Writer) ci.Env {
 	target := a.compileTarget()
+	var buildStarted time.Time
 	var rcArgs []string
 	if target != "" {
 		rcArgs = compiler.LatexmkRCArgs(a.compileOptionsFor(filepath.Dir(target)))
@@ -1347,11 +1358,13 @@ func (a *App) ciEnv(runID int, output io.Writer) ci.Env {
 			},
 		},
 		BuildStarted: func() {
+			buildStarted = time.Now()
 			a.emit(EventCompileStarted, CompileStartedEvent{File: target})
 		},
 		BuildFinished: func(d time.Duration, err error, report string) {
+			folder, _ := a.workspace()
 			event := CompileFinishedEvent{
-				Result: compiler.Result{Success: err == nil, DurationMs: d.Milliseconds()},
+				Result: compiler.Result{Success: err == nil, DurationMs: d.Milliseconds(), Diagnostics: freshDiagnostics(target, folder, buildStarted)},
 				File:   target,
 			}
 			if err != nil {
@@ -1944,4 +1957,22 @@ func (a *App) dialogPickNewPath(defaultDir, defaultName string) (string, error) 
 		DefaultFilename:      defaultName,
 		CanCreateDirectories: true,
 	})
+}
+
+// freshDiagnostics ignores logs that predate the current compilation.
+func freshDiagnostics(target, folder string, started time.Time) []compiler.Diagnostic {
+	result := []compiler.Diagnostic{}
+	if target == "" || started.IsZero() {
+		return result
+	}
+	path := strings.TrimSuffix(target, filepath.Ext(target)) + ".log"
+	info, err := os.Stat(path)
+	if err != nil || !info.ModTime().After(started) {
+		return result
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return result
+	}
+	return compiler.ParseDiagnostics(data, filepath.Dir(target), folder)
 }
