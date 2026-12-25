@@ -157,7 +157,7 @@ func TestConfiguredEngine(t *testing.T) {
 		"invalid":    {listedConfig{{Key: config.Key{ID: config.CompileEngine}, Value: "latex"}}, "xelatex"},
 		"wrong type": {listedConfig{{Key: config.Key{ID: config.CompileEngine}, Value: true}}, "xelatex"},
 	} {
-		t.Run(name, func(t *testing.T) { assert.Equal(t, tc.want, configuredEngine(tc.config)) })
+		t.Run(name, func(t *testing.T) { engine, _ := configuredEngine(tc.config, ""); assert.Equal(t, tc.want, engine) })
 	}
 }
 
@@ -491,4 +491,79 @@ func TestBibliographyToolAfterPass(t *testing.T) {
 
 	// A decisive main preamble still wins.
 	assert.Equal(t, "biber", bibliographyToolAfterPass(`\usepackage[backend=biber]{biblatex}`, base, time.Time{}))
+}
+
+func TestCompileEnginePrecedence(t *testing.T) {
+	cases := []struct {
+		name, directive, value string
+		scope                  config.Scope
+		want                   string
+	}{
+		{"project overrides magic", "% !TEX program = pdflatex", "lualatex", config.ScopeProject, "lualatex"},
+		{"magic overrides user", "% !TEX program = pdflatex", "lualatex", config.ScopeUser, "pdflatex"},
+		{"invalid magic ignored", "% !TEX program = unsafe", "lualatex", config.ScopeUser, "lualatex"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, command := range []string{"rapido", "borrador", "completo", "solo chapter"} {
+				r := &recorder{}
+				env, _ := newEnv(t, r)
+				env.Config = listedConfig{{Key: config.Key{ID: config.CompileEngine}, Value: tc.value, Scope: tc.scope}}
+				require.NoError(t, os.WriteFile(env.Target, []byte(tc.directive+"\n\\begin{document}\n"), 0o644))
+				_, err := Run(context.Background(), "ci compile "+command, env)
+				require.NoError(t, err)
+				for _, pass := range r.passes {
+					if pass.Tool != "bibtex" && pass.Tool != "biber" {
+						assert.Equal(t, tc.want, pass.Tool, command)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestStatusEngineSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, directive, value, want string
+		scope                        config.Scope
+	}{
+		{"project", "% !TEX program = pdflatex", "lualatex", "lualatex (proyecto)", config.ScopeProject},
+		{"magic", "% !TEX program = pdflatex", "lualatex", "pdflatex (comentario % !TEX program)", config.ScopeUser},
+		{"user", "", "lualatex", "lualatex (usuario)", config.ScopeUser},
+		{"default", "", "xelatex", "xelatex (por defecto)", config.ScopeDefault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, dir := newEnv(t, &recorder{})
+			env.Location = core.ProjectLocation{Kind: core.LocationRepository, Folder: dir}
+			env.Config = listedConfig{{Key: config.Key{ID: config.CompileEngine}, Value: tc.value, Scope: tc.scope}}
+			require.NoError(t, os.WriteFile(env.Target, []byte(tc.directive), 0o644))
+			out, err := Run(context.Background(), "ci status", env)
+			require.NoError(t, err)
+			assert.Contains(t, out, tc.want)
+		})
+	}
+}
+
+func TestCount(t *testing.T) {
+	env, dir := newEnv(t, &recorder{})
+	env.Location = core.ProjectLocation{Folder: dir}
+	require.NoError(t, os.WriteFile(env.Target, []byte("\\begin{document}\nHola mundo. \\input{capitulo}\n\\end{document}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "capitulo.tex"), []byte("Otras tres palabras."), 0o644))
+	out, err := Run(context.Background(), "ci count", env)
+	require.NoError(t, err)
+	assert.Contains(t, out, "5 palabras en 2 archivos")
+	out, err = Run(context.Background(), "ci count", Env{})
+	require.NoError(t, err)
+	assert.Contains(t, out, "No hay documento")
+	_, err = Run(context.Background(), "ci count extra", env)
+	require.ErrorIs(t, err, ErrUsage)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = Run(ctx, "ci count", env)
+	require.Error(t, err)
+}
+
+func TestGroupedNumber(t *testing.T) {
+	assert.Equal(t, "12 345 678", groupedNumber(12345678))
+	assert.Equal(t, "0", groupedNumber(0))
 }

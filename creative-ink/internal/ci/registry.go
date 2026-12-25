@@ -129,6 +129,11 @@ func init() {
 			Run:         func(_ context.Context, args []string, env Env) (string, error) { return runStatus(args, env) },
 		},
 		{
+			Name: "count", Usage: "ci count", Description: "Cuenta las palabras del documento raíz",
+			Subcommands: []Subcommand{{"count", "Recuento de palabras del documento"}},
+			Run:         runCount,
+		},
+		{
 			Name:        "terminal",
 			Usage:       "ci terminal",
 			Description: "Abre la terminal del sistema en la carpeta del proyecto",

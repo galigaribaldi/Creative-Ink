@@ -22,7 +22,7 @@ func TestRegistryHasTheNativeCommands(t *testing.T) {
 		assert.NotEmpty(t, c.Usage, c.Name)
 		assert.NotEmpty(t, c.Subcommands, c.Name)
 	}
-	assert.Equal(t, []string{"help", "compile", "clean", "config", "trust", "guide", "status", "terminal"}, names)
+	assert.Equal(t, []string{"help", "compile", "clean", "config", "trust", "guide", "status", "count", "terminal"}, names)
 }
 
 func TestHelpIsGeneratedFromTheRegistry(t *testing.T) {

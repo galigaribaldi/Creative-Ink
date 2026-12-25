@@ -338,7 +338,7 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 		return "", err
 	}
 	texFile := stem + ".tex"
-	engine := configuredEngine(env.Config)
+	engine, _ := configuredEngine(env.Config, env.Target)
 	// -synctex=1 keeps PDF ↔ source navigation working after a manual build.
 	texPass := func(continueOnError bool, extra ...string) compiler.Pass {
 		return compiler.Pass{
@@ -429,21 +429,24 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 
 const defaultCompileEngine = "xelatex"
 
-// configuredEngine returns the effective compile.engine value. Config may be
-// unavailable during startup or supplied by an older caller, so the terminal
-// keeps the product default and never passes an unchecked value to os/exec.
-func configuredEngine(service ConfigService) string {
+// configuredEngine resolves the engine and its source for the root document.
+func configuredEngine(service ConfigService, root string) (string, string) {
+	fallback, scope, project := defaultCompileEngine, "default", ""
 	if service != nil {
 		for _, entry := range service.List() {
 			if entry.ID == config.CompileEngine {
-				if engine, ok := entry.Value.(string); ok && slices.Contains([]string{"xelatex", "pdflatex", "lualatex"}, engine) {
-					return engine
+				if value, ok := entry.Value.(string); ok {
+					fallback = value
+					if entry.Scope == config.ScopeProject {
+						project = value
+					}
 				}
+				scope = string(entry.Scope)
 				break
 			}
 		}
 	}
-	return defaultCompileEngine
+	return core.ChooseEngine(project, core.MagicEngine(root), fallback, scope)
 }
 
 // requireTools resolves every tool before the first pass. Otherwise a missing

@@ -54,6 +54,9 @@ func runStatus(args []string, env Env) (string, error) {
 	} else {
 		row("Objetivo de compilación", "ninguno (abre un .tex)")
 	}
+	engine, source := configuredEngine(env.Config, env.Target)
+	labels := map[string]string{"project": "proyecto", "magic": "comentario % !TEX program", "user": "usuario", "default": "por defecto"}
+	row("Motor", fmt.Sprintf("%s (%s)", engine, labels[source]))
 	if env.Trust != nil {
 		if info, err := env.Trust.Status(); err == nil {
 			row("Confianza (.latexmkrc)", trustLabel(info))
