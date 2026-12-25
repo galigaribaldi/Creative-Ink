@@ -1,6 +1,6 @@
 <script>
   import { onMount, untrack } from 'svelte'
-  import { Compartment, EditorState } from '@codemirror/state'
+  import { Compartment, EditorSelection, EditorState, Transaction } from '@codemirror/state'
   import {
     EditorView,
     keymap,
@@ -31,7 +31,7 @@
     gotoLine
   } from '@codemirror/search'
   import { LoadFile, OpenFile, RequestCompile, SaveContent } from '../../wailsjs/go/main/App.js'
-  import { UNTITLED_BLOCKS, focusPane, markActiveDocument, registerEditor, openFile } from '../lib/actions.js'
+  import { UNTITLED_BLOCKS, closeTab, focusPane, markActiveDocument, registerEditor, openFile } from '../lib/actions.js'
   import { compilation } from '../lib/compilation.svelte.js'
   import { config } from '../lib/config.svelte.js'
   import { editorTheme } from '../lib/editor-theme.js'
@@ -134,7 +134,7 @@
   let timer = null // pending save debounce
   let outlineTimer = null
   let compileTimer = null // pending compile debounce
-  let saving = false // a SaveContent call is in flight
+  let saving = $state(false) // a SaveContent call is in flight
   let pending = false // a save was requested while another was in flight
   let dirty = false // the editor holds edits not yet sent to Go
   /** @type {((clean: boolean) => void)[]} */
@@ -146,6 +146,13 @@
   let errorMsg = $state('')
   let fileName = $state('')
   let filePath = $state('')
+  let conflict = $state('')
+  let reloadNotice = $state(false)
+  let noticeTimer = null
+  let changeSeq = 0
+  let editSeq = 0
+  let reloading = false
+  let conflictAffectsBuild = false
 
   // Tooltip of the large-project warning ("" = no warning).
   let healthTooltip = $derived(
@@ -163,6 +170,8 @@
       return
     }
     status = 'dirty'
+    if (reloading) conflict = 'changed'
+    if (conflict) return
     clearTimeout(timer)
     timer = setTimeout(flush, SAVE_DELAY_MS)
     clearTimeout(compileTimer)
@@ -200,6 +209,7 @@
   async function flush() {
     clearTimeout(timer)
     timer = null
+    if (conflict || reloading) return settle()
     if (saving) {
       pending = true
       return
@@ -243,7 +253,7 @@
   // Resolves waitIdle() callers once nothing is pending.
   function settle() {
     if (saving || pending || timer) return
-    const clean = !dirty
+    const clean = !dirty && !conflict && !reloading
     idleWaiters.splice(0).forEach((resolve) => resolve(clean))
   }
 
@@ -388,7 +398,7 @@
         // through CSS variables, without reconfiguring the view.
         editorTheme,
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) scheduleSave()
+          if (update.docChanged && !update.transactions.every((tr) => tr.isUserEvent('external'))) { editSeq++; scheduleSave() }
           if (update.selectionSet && panes.focused === paneId) {
             clearTimeout(outlineTimer)
             const file = docFile
@@ -400,6 +410,91 @@
         })
       ]
     })
+  }
+
+  function externalChange(event) {
+    if (!view || untitled || event.path !== docFile) return false
+    const revision = ++changeSeq
+    conflictAffectsBuild ||= event.affectsBuild
+    clearTimeout(timer)
+    timer = null
+    cancelScheduledCompile()
+    if (event.removed || dirty || saving || conflict) {
+      conflict = event.removed ? 'removed' : (conflict === 'removed' ? 'removed' : 'changed')
+      settle()
+    } else {
+      void reloadExternal(revision, false)
+    }
+    return true
+  }
+
+  async function reloadExternal(revision, discard) {
+    const path = docFile
+    const seq = switchSeq
+    const folder = workspace.currentFolderPath
+    const edits = editSeq
+    reloading = true
+    try {
+      const file = await LoadFile(path)
+      if (!view || seq !== switchSeq || path !== docFile || folder !== workspace.currentFolderPath || revision !== changeSeq) return
+      if (edits !== editSeq || (!discard && (dirty || saving || conflict))) {
+        conflict = 'changed'
+        clearTimeout(timer)
+        timer = null
+        cancelScheduledCompile()
+        settle()
+        return
+      }
+      const length = file.content.length
+      const selection = EditorSelection.create(view.state.selection.ranges.map((range) =>
+        EditorSelection.range(Math.min(range.anchor, length), Math.min(range.head, length))
+      ), view.state.selection.mainIndex)
+      const top = view.scrollDOM.scrollTop
+      const left = view.scrollDOM.scrollLeft
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: file.content }, selection,
+        annotations: [Transaction.userEvent.of('external'), Transaction.addToHistory.of(false)] })
+      view.scrollDOM.scrollTop = top
+      view.scrollDOM.scrollLeft = left
+      dirty = false
+      conflict = ''
+      affects = file.affectsBuild
+      status = 'saved'
+      errorMsg = ''
+      reloadNotice = true
+      clearTimeout(noticeTimer)
+      noticeTimer = setTimeout(() => { reloadNotice = false }, 3000)
+      if (conflictAffectsBuild) {
+        void refreshOutline()
+        void refreshCompletionIndex()
+        if (config.autoCompile) void RequestCompile('auto')
+      }
+      conflictAffectsBuild = false
+    } catch (err) {
+      if (seq !== switchSeq || path !== docFile || revision !== changeSeq) return
+      conflict = 'changed'
+      errorMsg = String(err)
+      status = 'loadError'
+    } finally {
+      if (revision === changeSeq) { reloading = false; settle() }
+    }
+  }
+
+  async function keepChanges() {
+    if (!conflict || saving) return
+    const previousConflict = conflict
+    conflict = ''
+    dirty = true
+    await flush()
+    if (dirty && !conflict) conflict = previousConflict
+    else conflictAffectsBuild = false
+  }
+
+  async function closeRemoved() {
+    if (saving) return
+    conflict = ''
+    dirty = false
+    conflictAffectsBuild = false
+    await closeTab(paneId, docFile)
   }
 
   /** Shows `content` as the document `path`. setState fires no update listener (no autosave) and starts a fresh undo history for the file. */
@@ -466,6 +561,8 @@
     if (untitled) return view.focus()
     if (docFile) tabStates.set(docFile, view.state) // its tab keeps cursor and undo
     const seq = ++switchSeq
+    changeSeq++
+    reloading = false
     setEditable(false)
     const clean = await waitIdle()
     if (seq !== switchSeq) return
@@ -494,6 +591,8 @@
     // Remember the tab being left (before the read-only switch below).
     if (docFile && !untitled) tabStates.set(docFile, view.state)
     const seq = ++switchSeq
+    changeSeq++
+    reloading = false
     setEditable(false)
 
     const clean = await waitIdle()
@@ -541,6 +640,8 @@
     view = new EditorView({ parent: container, state: createState('', false) })
     const unregister = registerEditor(pane, {
       save: flush,
+      externalChange,
+      forgetTab: (path) => tabStates.delete(path),
       cancelScheduledCompile,
       waitIdle,
       isDirty: () => dirty || saving || timer !== null,
@@ -574,6 +675,7 @@
       unregister()
       clearTimeout(compileTimer)
       clearTimeout(outlineTimer)
+      clearTimeout(noticeTimer)
       switchSeq++ // abandon an in-flight switch
       if (dirty) flush() // persist edits still inside the debounce window
       view?.destroy()
@@ -626,6 +728,19 @@
 </script>
 
 <div class="editor" class:focused={openPanes().length > 1 && isFocused}>
+  {#if conflict}
+    <div class="conflict" role="status">
+      <span class="conflict-icon" aria-hidden="true">⚠</span>
+      <span>{conflict === 'removed' ? 'Este archivo se borró o se movió fuera del editor.' : 'Este archivo cambió en disco.'}</span>
+      {#if conflict === 'removed'}
+        <button onclick={closeRemoved} disabled={saving}>Cerrar pestaña</button>
+        <button class="primary" onclick={keepChanges} disabled={saving}>Volver a guardarlo</button>
+      {:else}
+        <button class="primary" onclick={() => reloadExternal(++changeSeq, true)} disabled={saving}>Recargar</button>
+        <button onclick={keepChanges} disabled={saving}>Mantener mis cambios</button>
+      {/if}
+    </div>
+  {/if}
   <div class="surface" bind:this={container}></div>
   {#if status === 'empty'}
     {#if openPanes().length === 1}
@@ -653,7 +768,7 @@
         Auto-compilación pausada (Documento pesado). Usa {SAVE_SHORTCUT} para compilar
       </span>
     {/if}
-    <span class="status status-{status}" title={errorMsg}>{LABELS[status]}</span>
+    <span class="status status-{status}" title={errorMsg}>{reloadNotice ? 'Recargado: cambió en disco' : LABELS[status]}</span>
   </footer>
 </div>
 
@@ -672,6 +787,32 @@
   .editor.focused {
     box-shadow: inset 0 2px 0 var(--accent);
   }
+
+  .conflict {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--surface-raised);
+    border-bottom: 1px solid var(--border);
+    color: var(--text-primary);
+    font-size: var(--text-md);
+    flex-wrap: wrap;
+  }
+
+  .conflict-icon { color: var(--warning); }
+  .conflict button {
+    min-height: 28px;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .conflict button:hover { background: var(--surface-hover); }
+  .conflict button.primary { background: var(--accent); color: var(--accent-contrast); }
+  .conflict button:disabled { opacity: 0.5; cursor: default; }
 
   .surface {
     flex: 1;
@@ -742,7 +883,11 @@
   }
 
   .status {
-    flex-shrink: 0;
+    flex: 0 0 180px;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Quiet success, visible problems (A1). */

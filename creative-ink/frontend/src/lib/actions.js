@@ -56,6 +56,8 @@ export const TRUST_CHANGED = 'trust:changed' // trust of the project's .latexmkr
 /**
  * @typedef {{
  *   save: () => void,
+ *   externalChange: (event: { path: string, removed: boolean, affectsBuild: boolean }) => boolean,
+ *   forgetTab: (path: string) => void,
  *   cancelScheduledCompile: () => void,
  *   waitIdle: () => Promise<boolean>,
  *   isDirty: () => boolean,
@@ -234,6 +236,11 @@ export function listenWorkspaceEvents() {
   const offs = [
     EventsOn(WORKSPACE_CHANGED, (/** @type {{ folder: string }} */ event) => {
       if (event.folder === workspace.currentFolderPath) void refreshWorkspace()
+    }),
+    EventsOn('file:changed', (/** @type {{ folder: string, path: string, removed: boolean, affectsBuild: boolean }} */ event) => {
+      if (event.folder !== workspace.currentFolderPath) return
+      const handled = allEditors().some((editor) => editor.externalChange(event))
+      if (!handled) for (const editor of allEditors()) editor.forgetTab(event.path)
     }),
     // The large-project warning only informs: it changes nothing else.
     EventsOn(PROJECT_HEALTH, applyHealth),
