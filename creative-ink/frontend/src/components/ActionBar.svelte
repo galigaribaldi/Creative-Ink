@@ -299,8 +299,8 @@
     position: relative;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);
@@ -334,8 +334,8 @@
   }
 
   svg {
-    width: var(--icon-size);
-    height: var(--icon-size);
+    width: var(--icon-size-bar);
+    height: var(--icon-size-bar);
     fill: none;
     stroke: currentColor;
     stroke-width: var(--icon-stroke);

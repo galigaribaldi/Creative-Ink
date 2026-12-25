@@ -25,6 +25,7 @@
   --transition: var(--duration) var(--ease);
 
   --icon-size: 18px;
+  --icon-size-bar: 21px; /* ActionBar: a touch bigger than the rest of the chrome */
   --icon-stroke: 1.5;
 
   /* The PDF sheet is the document, not chrome: white in both themes (B6). */

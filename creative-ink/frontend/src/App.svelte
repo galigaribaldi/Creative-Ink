@@ -24,8 +24,7 @@
   import { compileTarget, workspace } from './lib/workspace.svelte.js'
   import { refreshOutline } from './lib/outline.svelte.js'
 
-  const ACTIONBAR_WIDTH = '44px'
-  const SIDEBAR_WIDTH = '240px'
+  const ACTIONBAR_WIDTH = '48px'
 
   // Subscribed during init, before the first file is opened (opening a file
   // queues its compilation), so no compile event can be missed.
@@ -116,7 +115,8 @@
 <div
   class="shell"
   style:--actionbar-w={ACTIONBAR_WIDTH}
-  style:--sidebar-w={ui.sidebarOpen ? SIDEBAR_WIDTH : '0px'}
+  style:--sidebar-w={ui.sidebarOpen ? `${ui.sidebarWidth}px` : '0px'}
+  style:--sidebar-content-w="{ui.sidebarWidth}px"
 >
   <ActionBar />
   <Sidebar />
@@ -156,6 +156,11 @@
        PDF re-renders once after the drawer settles, not on every frame.
        --duration is 0s with prefers-reduced-motion (style.css). */
     transition: grid-template-columns var(--transition);
+  }
+
+  /* Dragging the sidebar edge (or any divider): follow the pointer, no slide. */
+  :global(body.resizing) .shell {
+    transition: none;
   }
 
   .main {

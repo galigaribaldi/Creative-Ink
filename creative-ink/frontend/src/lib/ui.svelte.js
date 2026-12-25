@@ -1,7 +1,7 @@
 // Purely visual UI state (which drawer is open, which modal is visible).
 // It lives only in the frontend and is never sent to Go.
 
-/** @typedef {'explorer' | 'search'} SidebarTool */
+/** @typedef {'explorer' | 'search' | 'outline'} SidebarTool */
 /** @typedef {'problems' | 'terminal' | 'shell'} BottomTab  'terminal' = Terminal CI, 'shell' = Terminal (PTY) */
 /** @typedef {import('./layout.js').PaneId} EditorPane  'p1'…'p4' (panes.svelte.js) */
 /** @typedef {'pdf' | 'minimal' | 'multi'} EditorMode */
@@ -16,7 +16,9 @@ const PREFS = {
   bottomRatio: { key: 'creative-ink.bottomRatio', min: 0.15, max: 0.75, def: 0.35 },
   /** Side by side: share of the bottom panel's width for the Terminal CI. */
   bottomSplitRatio: { key: 'creative-ink.bottomSplitRatio', min: 0.2, max: 0.8, def: 0.4 },
-  zoom: { key: 'creative-ink.zoom', min: 0.7, max: 2, def: 1 }
+  zoom: { key: 'creative-ink.zoom', min: 0.7, max: 2, def: 1 },
+  /** Width of the sidebar drawer, in CSS px (dragged from its right edge). */
+  sidebarWidth: { key: 'creative-ink.sidebarWidth', min: 180, max: 560, def: 260 }
 }
 export const ZOOM_STEP = 0.1
 
@@ -63,6 +65,8 @@ function writePref(/** @type {string} */ key, /** @type {string} */ value) {
 
 export const ui = $state({
   sidebarOpen: false,
+  /** Drawer width in px (setSidebarWidth). */
+  sidebarWidth: readPref('sidebarWidth'),
   /** @type {SidebarTool} */
   activeTool: 'explorer',
   healthOpen: false,
@@ -144,6 +148,13 @@ export function setLayoutRatio(name, ratio, persist = false) {
   const { key, min, max } = PREFS[name]
   ui[name] = Math.min(max, Math.max(min, ratio))
   if (persist) writePref(key, String(ui[name]))
+}
+
+/** Sets the sidebar width in px (clamped); with persist, it is remembered. */
+export function setSidebarWidth(/** @type {number} */ px, persist = false) {
+  const { key, min, max } = PREFS.sidebarWidth
+  ui.sidebarWidth = Math.round(Math.min(max, Math.max(min, px)))
+  if (persist) writePref(key, String(ui.sidebarWidth))
 }
 
 /** Restores a layout ratio to its default (double click on a divider). */
