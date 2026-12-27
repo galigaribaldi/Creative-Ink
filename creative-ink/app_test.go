@@ -825,6 +825,15 @@ func TestHybridTerminalCiWorksWithoutAFolder(t *testing.T) {
 	}
 }
 
+func TestCiEnvSpelling(t *testing.T) {
+	a, _ := newTestApp(t, okCompile)
+	env := a.ciEnv(0, nil)
+	dir, err := os.UserConfigDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "creative-ink", core.ProjectDictionaryFile), env.UserDictionary)
+	assert.Equal(t, goruntime.GOOS == "darwin", env.Spell != nil)
+}
+
 func TestCiBuildFailureEndsCompilingState(t *testing.T) {
 	a, events := newTestApp(t, okCompile)
 	_, doc := a.workspace()

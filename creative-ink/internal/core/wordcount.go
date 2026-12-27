@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,41 +28,10 @@ func CountWords(ctx context.Context, folder, root string) (WordCount, error) {
 		return result, err
 	}
 	result.Root = resolved
-	visited := map[string]bool{}
 	body := false
-	mathEnv := ""
-	mathEnd := ""
-	var visit func(string, int) error
-	visit = func(path string, depth int) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if visited[path] {
-			return nil
-		}
-		if depth > 16 || len(visited) >= 2000 {
-			result.Truncated = true
-			return nil
-		}
-		visited[path] = true
-		info, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		if info.Size() > MaxEditableBytes {
-			result.Truncated = true
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if len(data) > MaxEditableBytes || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
-			result.Truncated = true
-			return nil
-		}
+	mathEnv, mathEnd := "", ""
+	result.Truncated, err = walkTeXFiles(ctx, folder, resolved, resolved, nil, func(path, s string, include func(string)) error {
 		result.Files++
-		s := string(data)
 		for i := 0; i < len(s); {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -164,11 +132,7 @@ func CountWords(ctx context.Context, folder, root string) (WordCount, error) {
 					mathEnv = ""
 				}
 				if body && mathEnv == "" && (cmd == "input" || cmd == "include" || cmd == "subfile") {
-					if child := resolveOutlineInclude(folder, resolved, path, arg); child != "" {
-						if err := visit(child, depth+1); err != nil && ctx.Err() != nil {
-							return err
-						}
-					}
+					include(arg)
 				}
 				continue
 			}
@@ -206,7 +170,6 @@ func CountWords(ctx context.Context, folder, root string) (WordCount, error) {
 			i += n
 		}
 		return nil
-	}
-	err = visit(resolved, 0)
+	})
 	return result, err
 }

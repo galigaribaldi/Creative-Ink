@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1342,15 +1343,25 @@ func (a *App) ciEnv(runID int, output io.Writer) ci.Env {
 	if target != "" {
 		rcArgs = compiler.LatexmkRCArgs(a.compileOptionsFor(filepath.Dir(target)))
 	}
+	var spell core.SpellChecker
+	if goruntime.GOOS == "darwin" {
+		spell = system.CheckWords
+	}
+	var dictionary string
+	if dir, err := os.UserConfigDir(); err == nil {
+		dictionary = filepath.Join(dir, "creative-ink", core.ProjectDictionaryFile)
+	}
 	return ci.Env{
-		Target:        target,
-		Config:        ciConfig{a},
-		Trust:         ciTrust{a},
-		LatexmkRCArgs: rcArgs,
-		GuideDir:      a.guideDir(),
-		ShowGuide:     a.showGuide,
-		OpenTerminal:  a.OpenSystemTerminal,
-		Location:      a.projectLocation(),
+		Spell:          spell,
+		UserDictionary: dictionary,
+		Target:         target,
+		Config:         ciConfig{a},
+		Trust:          ciTrust{a},
+		LatexmkRCArgs:  rcArgs,
+		GuideDir:       a.guideDir(),
+		ShowGuide:      a.showGuide,
+		OpenTerminal:   a.OpenSystemTerminal,
+		Location:       a.projectLocation(),
 		Output: compiler.BuildOutput{
 			Log: output,
 			Progress: func(p compiler.BuildProgress) {
