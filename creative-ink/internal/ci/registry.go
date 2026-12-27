@@ -134,6 +134,20 @@ func init() {
 			Run:         runCount,
 		},
 		{
+			Name: "check", Usage: "ci check ortografia [archivo]", Description: "Revisa la ortografía del documento",
+			Subcommands: []Subcommand{{"check ortografia [archivo]", "Revisa todo el documento o un archivo .tex de la carpeta"}},
+			Run:         runSpellCheck,
+		},
+		{
+			Name: "dictionary", Usage: "ci dictionary <add|remove|list>", Description: "Gestiona el diccionario del proyecto o del usuario",
+			Subcommands: []Subcommand{
+				{"dictionary add <palabras…> [--lang <idioma>] [--user]", "Acepta palabras y guarda los cortes indicados con guiones"},
+				{"dictionary remove <palabras…> [--lang <idioma>] [--user]", "Quita palabras del diccionario"},
+				{"dictionary list [--user]", "Muestra las palabras por idioma y la ruta del diccionario"},
+			},
+			Run: runDictionary,
+		},
+		{
 			Name:        "terminal",
 			Usage:       "ci terminal",
 			Description: "Abre la terminal del sistema en la carpeta del proyecto",

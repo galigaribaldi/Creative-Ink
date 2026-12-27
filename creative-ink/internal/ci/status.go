@@ -17,8 +17,13 @@ func runStatus(args []string, env Env) (string, error) {
 		return "", usage("ci status no lleva argumentos")
 	}
 	loc := env.Location
+	checker := "no disponible en este sistema"
+	if env.Spell != nil {
+		checker = "corrector de macOS"
+	}
+	spellStatus := languageHeader(core.DocumentLanguages(env.Target)) + "\nOrtografía: " + checker + "\n"
 	if loc.Kind == "" {
-		return "No hay ningún proyecto abierto. Crea o abre uno desde la pantalla de inicio.\n", nil
+		return "No hay ningún proyecto abierto. Crea o abre uno desde la pantalla de inicio.\n" + spellStatus, nil
 	}
 	var b strings.Builder
 	row := func(label, value string) { fmt.Fprintf(&b, "%-24s %s\n", label+":", value) }
@@ -54,6 +59,7 @@ func runStatus(args []string, env Env) (string, error) {
 	} else {
 		row("Objetivo de compilación", "ninguno (abre un .tex)")
 	}
+	b.WriteString(spellStatus)
 	engine, source := configuredEngine(env.Config, env.Target)
 	labels := map[string]string{"project": "proyecto", "magic": "comentario % !TEX program", "user": "usuario", "default": "por defecto"}
 	row("Motor", fmt.Sprintf("%s (%s)", engine, labels[source]))

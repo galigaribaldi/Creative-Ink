@@ -22,7 +22,7 @@ func TestRegistryHasTheNativeCommands(t *testing.T) {
 		assert.NotEmpty(t, c.Usage, c.Name)
 		assert.NotEmpty(t, c.Subcommands, c.Name)
 	}
-	assert.Equal(t, []string{"help", "compile", "clean", "config", "trust", "guide", "status", "count", "terminal"}, names)
+	assert.Equal(t, []string{"help", "compile", "clean", "config", "trust", "guide", "status", "count", "check", "dictionary", "terminal"}, names)
 }
 
 func TestHelpIsGeneratedFromTheRegistry(t *testing.T) {
@@ -63,6 +63,8 @@ func TestInfoCompletionsStopAtPlaceholders(t *testing.T) {
 	assert.Equal(t, "compile completo", completions["compile completo"])
 	assert.Equal(t, "compile solo ", completions["compile solo <capítulo>"])
 	assert.Equal(t, "config get ", completions["config get <clave>"])
+	assert.Equal(t, "check ortografia ", completions["check ortografia [archivo]"])
+	assert.Equal(t, "dictionary add ", completions["dictionary add <palabras…> [--lang <idioma>] [--user]"])
 	assert.Equal(t, "trust status", completions["trust status"])
 }
 

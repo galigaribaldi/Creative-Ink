@@ -43,6 +43,10 @@ Creative-Ink/                     ← raíz del repo (metadocumentación)
     │   │   ├── manual.go         ← RunPasses: secuencias de herramientas (xelatex, bibtex…) con el candado de compilación
     │   │   └── scheduler.go      ← Scheduler: compilación en segundo plano, una a la vez, juntando ráfagas
     │   ├── core/                 ← dominio: proyectos, archivos, (futuro) plugins
+    │   │   ├── tex_walk.go       ← recorrido acotado de inclusiones para contar palabras y revisar ortografía
+    │   │   ├── spell_lang.go     ← idiomas del preámbulo y códigos para el corrector del sistema
+    │   │   ├── spell_tokens.go   ← palabras de la prosa LaTeX, posiciones e informe por archivo
+    │   │   ├── dictionary.go     ← lectura estricta y edición atómica de los diccionarios
     │   │   ├── file_manager.go   ← FileManager: guardado atómico (tmp + rename) y carga de documentos
     │   │   ├── workspace.go      ← ScanTree, ResolveInFolder, DefaultTeXFile, IsEditableFile
     │   │   ├── settings.go       ← <UserConfigDir>/creative-ink/settings.json: repositorio, autoCompile y recientes (UpdateSettings no pisa otros campos)
@@ -75,6 +79,7 @@ Creative-Ink/                     ← raíz del repo (metadocumentación)
     │   └── system/               ← entorno: health check de LaTeX y detección/instalación de motores
     │       ├── health.go         ← HealthStatus: herramientas de LaTeX, hardware y repositorio
     │       ├── platform.go       ← RepositoryOptions por SO, parser de XDG user-dirs; RepositoryName = My-Creative-Ink-Repository
+    │       ├── spell.go, spell_{darwin,other}.go ← disponibilidad del corrector y acceso a NSSpellChecker en macOS
     │       ├── appearance_<os>.go ← SystemPrefersDark: apariencia del sistema al arrancar (defaults, registro, gsettings)
     │       ├── proctree_{unix,windows}.go ← KillTreeOnCancel: cancelar mata el árbol entero (latexmk → xelatex/biber)
     │       ├── reveal.go         ← RevealInFileManager (open / xdg-open / explorer, sin shell)
@@ -298,6 +303,8 @@ Creative-Ink/                     ← raíz del repo (metadocumentación)
   3. Sin respuesta en 2 s, Go cierra igual. Con `saved = false`, un diálogo nativo pregunta "Cerrar sin guardar" / "Cancelar".
   - Un segundo clic en ✕ mientras se vuelca se ignora. `quit` y `confirmQuit` se inyectan para los tests.
 
+**Ortografía (2026-12-25).** En macOS, `ci check ortografia` revisa la prosa del cuerpo y sus inclusiones, o el archivo indicado. Omite matemáticas, código literal, comentarios y argumentos técnicos. El comentario mágico `% !TEX spellcheck`, babel y polyglossia determinan el idioma principal, en ese orden. Los pasajes con cambio de idioma se revisan por separado. Sin declaración se usa el idioma del sistema. La revisión consulta dos diccionarios llamados `diccionario-creative-ink.tex`, uno junto al documento raíz y otro en la configuración del usuario. El del proyecto también permite indicar cortes a LaTeX al incluirlo en el preámbulo. El corrector en vivo del WebView sigue usando únicamente el diccionario del sistema.
+
 ## 4.3 Pipeline de compilación (Módulo 3)
 - `internal/compiler.CompileLaTeXContext(ctx, workdir, filename)` ejecuta `latexmk <motor> -interaction=nonstopmode -halt-on-error -synctex=1 <filename>` (sin shell), donde `compile.engine` elige `-pdf` (`pdflatex`), `-xelatex` (por defecto) o `-lualatex`. `-synctex=1` (desde la Sección 16) escribe `<doc>.synctex.gz` para SyncTeX. `CompileLaTeX` es el mismo sin cancelación externa. **Con un `.latexmkrc` sin confianza (Sección 21)** añade delante `-norc` y `-r <rc del usuario>` (`~/.latexmkrc`, `$XDG_CONFIG_HOME/latexmk/latexmkrc`): las opciones llegan en el `context` (`compiler.WithCompileOptions`), así que ni el Scheduler ni `CompileFunc` cambian de firma.
   - **Resolución de binarios:** `system.FindBinary` comprueba primero el motor elegido y después encuentra latexmk; si el motor falta, `compile:finished` lo informa sin lanzar latexmk. El directorio de latexmk se antepone al `PATH` del subproceso para que encuentre el motor y biber aunque la app se abra desde el Finder. Un motor desconocido es un error y nunca se convierte en un argumento.
@@ -410,8 +417,11 @@ Los comandos se aplican al **archivo principal (★)** o, si no hay, al `.tex` a
 | `ci compile solo <capítulo>` | `make solo CAP=…` | Dos pasadas del motor con `-jobname=<doc>_<carpeta> "\def\SoloCapitulo{<capítulo>}\input{<doc>}"` → `<doc>_<carpeta>.pdf` |
 | `ci compile completo` | `make pdf` | Motor → BibTeX/Biber → motor → motor (Biber para `biblatex`, salvo `backend=bibtex`, o si existe `<doc>.bcf`; las pasadas intermedias del motor pueden fallar) |
 | `ci count` | — | Cuenta las palabras del documento raíz y sus archivos incluidos |
+| `ci check ortografia [archivo]` | — | Revisa en macOS el documento con sus inclusiones o un archivo .tex de la carpeta. Acepta también `ortografía` y propone comandos para guardar palabras por idioma |
+| `ci dictionary add\|remove <palabras…> [--lang <idioma>] [--user]` | — | Añade o quita palabras del diccionario situado junto al documento raíz. Con `--user` usa el diccionario personal |
+| `ci dictionary list [--user]` | — | Muestra la ruta del diccionario y sus palabras por idioma |
 | `ci guide` | — | Genera `<UserConfigDir>/creative-ink/guide/ci-guia.tex` **recorriendo el registro** (cada comando, su uso, su descripción y sus formas), lo compila con el orquestador y lo muestra en la vista previa (`preview:show`). Solo usa el núcleo de LaTeX (funciona con BasicTeX) |
-| `ci status` | — | Carpeta, ubicación (repositorio, documento rápido o ⚠ fuera), git, sincronización, objetivo de compilación, confianza, `compile.auto` y los avisos de ubicación (los mismos mensajes que el historial de la Terminal CI) |
+| `ci status` | — | Carpeta, ubicación (repositorio, documento rápido o ⚠ fuera), git, sincronización, objetivo de compilación, idiomas, disponibilidad del corrector, confianza, `compile.auto` y los avisos de ubicación (los mismos mensajes que el historial de la Terminal CI) |
 | `ci terminal` | — | Abre la terminal del sistema en la carpeta del proyecto (`OpenSystemTerminal`) |
 | `ci clean tikz` | `make tikz-clean` | Borra `*.pdf`, `*.md5`, `*.log` y `*.dpth` de `Figures/TiKz_Libraries/externalized/` |
 | `ci clean all` | `make limpiar-todo` | `latexmk -C <doc>.tex` (con `-norc` si el `.latexmkrc` no es de confianza) y los restos (`.brf`, `.run.xml`, `.idx`, `.ilg`, `.ind`, `.blg`, `.bbl`, `.xdv`). Borra también el PDF |
@@ -423,7 +433,7 @@ Las comillas simples o dobles agrupan argumentos con espacios. Dentro del grupo,
 - **Sin `--shell-escape`**, que el Makefile usa para externalizar TikZ: permitiría al documento ejecutar comandos del sistema. Si la caché de TikZ ya existe funciona igual; si no, haría falta una opción explícita (pendiente de decisión del usuario).
 - **Se añade `-synctex=1`** a cada pasada del motor configurado para que SyncTeX siga funcionando tras una compilación manual.
 - **`<capítulo>` se valida** (`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`, sin `..`) porque se inserta en código TeX y en `-jobname`.
-- **Sin `ci check` ni `ci formatear`:** dependen de scripts propios del proyecto (`tools/*.py`). El núcleo solo incluye comandos nativos de LaTeX, del sistema o de Go; esas funciones llegarán como **plugins** (§4.6).
+- El núcleo aporta únicamente el subcomando `ortografia` de `ci check`. Los plugins podrán añadir otras revisiones y el comando `ci formatear` (§4.6).
 
 **Integración con el resto de la app:**
 - **Mismo candado que latexmk:** `ci compile` y `ci clean` corren con `compiler.RunPasses` / `WithCompileLock`, así que nunca se solapan con la compilación automática (que esperará). La copia de la instantánea del PDF también se hace con el candado tomado, tanto desde el worker como desde `ci compile`.

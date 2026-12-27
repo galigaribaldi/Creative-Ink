@@ -46,7 +46,9 @@ var ErrUsage = errors.New("uso incorrecto")
 type Env struct {
 	// Target is the absolute path of the document to build: the project's
 	// main file, or the active .tex ("" if none).
-	Target string
+	Target         string
+	Spell          core.SpellChecker // nil when the system checker is unavailable
+	UserDictionary string            // optional per-user dictionary path
 	// Config is the configuration service (nil = `ci config` unavailable).
 	Config ConfigService
 	// Trust manages the trust of the folder latexmk runs in (nil = `ci
