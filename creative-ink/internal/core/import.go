@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +35,15 @@ const maxListed = 50
 var (
 	ErrImportInsideRepository   = errors.New("esa carpeta ya está dentro de My-Creative-Ink-Repository")
 	ErrImportContainsRepository = errors.New("esa carpeta contiene My-Creative-Ink-Repository: se copiaría a sí mismo")
+)
+
+// Import modes (docs/MAP.md §4.7, decided on 2026-12-30). The partial copy
+// (default, suggested) leaves out hidden folders, build artifacts and
+// node_modules; the exact copy is identical to the original, and also takes
+// the AI agents' memory of the folder (agent_memory.go).
+const (
+	ImportPartial = "partial"
+	ImportExact   = "exact"
 )
 
 // ImportPreview is what the import summary shows. Bytes and Files are what
@@ -71,8 +81,25 @@ type ImportPreview struct {
 	NotUTF8          []string      `json:"notUtf8"`  // text files the editor will not open
 	Symlinks         []string      `json:"symlinks"` // never copied
 	RCFiles          []string      `json:"rcFiles"`  // .latexmkrc, latexmkrc: copied without trust
-	FreeBytes        uint64        `json:"freeBytes"`
-	Large            bool          `json:"large"`
+	// RCHints: what the .latexmkrc says about the build (nil without one).
+	// Its engine goes to the copy's compile.engine (project layer).
+	RCHints *LatexmkrcHints `json:"rcHints"`
+	// ExactFiles/ExactBytes: what the exact copy takes besides .git (Files
+	// and Bytes are the partial copy). Excluded lists what the partial copy
+	// leaves out (a folder once, not each file inside), capped; ExcludedCount
+	// is exact. ExcludedHidden: hidden configuration is left out (.claude,
+	// .github…): if git tracks it, a partial copy with the history shows it
+	// as deleted.
+	ExactFiles     int      `json:"exactFiles"`
+	ExactBytes     int64    `json:"exactBytes"`
+	Excluded       []string `json:"excluded"`
+	ExcludedCount  int      `json:"excludedCount"`
+	ExcludedHidden bool     `json:"excludedHidden"`
+	// AgentMemories: memory of AI agents about this folder, copied only by
+	// the exact copy.
+	AgentMemories []AgentMemory `json:"agentMemories"`
+	FreeBytes     uint64        `json:"freeBytes"`
+	Large         bool          `json:"large"`
 	// CanCopy is false for collections and when the disk is too full;
 	// CopyBlocked says why. Opening in place is always possible.
 	CanCopy     bool             `json:"canCopy"`
@@ -108,6 +135,8 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 		NotUTF8:        []string{},
 		Symlinks:       []string{},
 		RCFiles:        []string{},
+		Excluded:       []string{},
+		AgentMemories:  []AgentMemory{},
 		Notices:        []LocationNotice{},
 	}
 	home, _ := os.UserHomeDir()
@@ -143,7 +172,11 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	if err := inspectExact(ctx, src, &p); err != nil {
+		return ImportPreview{}, err
+	}
 	p.Symlinks = listSymlinks(src)
+	p.AgentMemories = FindAgentMemories(home, src)
 
 	findDocuments(src, texFiles, &p)
 	compileDir := src
@@ -152,6 +185,9 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 	}
 	if _, files, _ := RCHash(compileDir); len(files) > 0 {
 		p.RCFiles = files
+	}
+	if h, ok := ReadLatexmkrcHints(compileDir); ok {
+		p.RCHints = &h
 	}
 	if !p.Collection {
 		findExternalRefs(src, compileDir, texFiles, &p, func(target string) bool { return isInside(src, target) })
@@ -162,6 +198,53 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 		p.CopyBlocked = "es una colección de documentos: ábrela en su ubicación o importa la carpeta de uno de ellos"
 	}
 	return p, nil
+}
+
+// inspectExact counts the exact copy and what the partial one leaves out.
+func inspectExact(ctx context.Context, src string, p *ImportPreview) error {
+	seen := map[string]bool{}
+	entries := 0
+	return walkCopyable(ctx, src, CopyOptions{Exact: true}, func(e copyEntry) error {
+		if entries++; entries > 2*maxImportEntries {
+			return fmt.Errorf("la carpeta tiene más de %d entradas: elige la carpeta del proyecto", maxImportEntries)
+		}
+		if e.git {
+			return nil // .git is counted apart (GitFiles) and copied whole by both
+		}
+		if !e.dir {
+			p.ExactFiles++
+			p.ExactBytes += e.size
+		}
+		if left := partialExclusion(e.rel, e.dir); left != "" && !seen[left] {
+			seen[left] = true
+			p.ExcludedCount++
+			appendCapped(&p.Excluded, filepath.ToSlash(left))
+			if base := filepath.Base(left); strings.HasPrefix(base, ".") && base != ".DS_Store" && !isBuildArtifact(base) {
+				p.ExcludedHidden = true
+			}
+		}
+		return nil
+	})
+}
+
+// partialExclusion returns the part of rel (a folder or the file itself)
+// that the partial copy leaves out, "" if it is copied. It is the rule of
+// walkCopyable without Exact, outside .git.
+func partialExclusion(rel string, isDir bool) string {
+	parts := strings.Split(rel, string(filepath.Separator))
+	dirs := parts
+	if !isDir {
+		dirs = parts[:len(parts)-1]
+	}
+	for i, name := range dirs {
+		if strings.HasPrefix(name, ".") || skippedDirs[name] {
+			return filepath.Join(parts[:i+1]...)
+		}
+	}
+	if name := parts[len(parts)-1]; !isDir && (strings.HasPrefix(name, ".") && !importHiddenFiles[name] || isBuildArtifact(name)) {
+		return rel
+	}
+	return ""
 }
 
 // classRe finds \documentclass outside comments; group 2 is the class.
@@ -366,8 +449,11 @@ func InspectFileImport(repoRoot, file string) (ImportPreview, error) {
 		Symlinks:       []string{},
 		RCFiles:        []string{},
 		Notices:        []LocationNotice{},
+		Excluded:       []string{},
+		AgentMemories:  []AgentMemory{},
 		CanCopy:        true,
 	}
+	p.ExactFiles, p.ExactBytes = p.Files, p.Bytes
 	home, _ := os.UserHomeDir()
 	p.GitRoot = FindGitRoot(parent, home)
 	p.InPlaceSingle = CheckProjectFolder(repoRoot, parent) != nil
@@ -442,21 +528,39 @@ func ImportedProjectDir(repoRoot, name string) (string, error) {
 	return dir, nil
 }
 
+// projectEngineKey is config.CompileEngine (core cannot import config).
+const projectEngineKey = "compile.engine"
+
 // FinishImport turns a finished copy in staging into the project dir:
-// records the main file and where it came from in .creative-ink-meta,
-// writes COPIA-DE-GIT.md when the original is under git (the warning
-// travels with the folder), and renames staging to dir. On error, staging
-// is left for the caller to remove.
-func FinishImport(staging, dir, mainRel string, p ImportPreview, withHistory bool) error {
+// records the main file, where it came from and how (mode) in
+// .creative-ink-meta, keeps the engine of the .latexmkrc as the project's
+// compile.engine (unless the project already sets one), writes
+// COPIA-DE-GIT.md when the original is under git (the warning travels with
+// the folder; not in an exact copy with its history, where it would be the
+// one file git sees as new: the terminal still warns, from the meta), and
+// renames staging to dir. On error, staging is left for the caller to
+// remove.
+func FinishImport(staging, dir, mainRel string, p ImportPreview, withHistory bool, mode string) error {
 	meta, _ := LoadProjectMeta(staging)
 	if mainRel != "" {
 		meta.MainFile = mainRel
 	}
-	meta.Imported = &ImportInfo{From: p.Source, GitRoot: p.GitRoot, WithHistory: withHistory && p.HasGit}
+	if mode != ImportExact {
+		mode = ImportPartial
+	}
+	meta.Imported = &ImportInfo{From: p.Source, GitRoot: p.GitRoot, WithHistory: withHistory && p.HasGit, Mode: mode}
+	if p.RCHints != nil && p.RCHints.Engine != "" {
+		if _, set := meta.Config[projectEngineKey]; !set {
+			if meta.Config == nil {
+				meta.Config = map[string]json.RawMessage{}
+			}
+			meta.Config[projectEngineKey], _ = json.Marshal(p.RCHints.Engine)
+		}
+	}
 	if err := SaveProjectMeta(staging, meta); err != nil {
 		return err
 	}
-	if p.GitRoot != "" {
+	if p.GitRoot != "" && !(mode == ImportExact && meta.Imported.WithHistory) {
 		note := filepath.Join(staging, GitCopyNoteName)
 		if _, err := os.Lstat(note); errors.Is(err, os.ErrNotExist) {
 			if err := writeNew(note, GitCopyNoteFile(*meta.Imported)); err != nil {

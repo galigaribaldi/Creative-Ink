@@ -36,6 +36,9 @@ type ImportInfo struct {
 	From        string `json:"from"`              // original folder (absolute)
 	GitRoot     string `json:"gitRoot,omitempty"` // repository it belonged to ("" = not under git)
 	WithHistory bool   `json:"withHistory"`       // its .git was copied
+	// Mode is how it was copied: "partial" (filtered) or "exact" (identical;
+	// "" in imports older than 2026-12-30, which were partial).
+	Mode string `json:"mode,omitempty"`
 }
 
 // LoadProjectMeta reads folder/.creative-ink-meta. A missing file is not an

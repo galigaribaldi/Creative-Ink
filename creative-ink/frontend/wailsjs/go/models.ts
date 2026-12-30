@@ -90,6 +90,24 @@ export namespace config {
 
 export namespace core {
 	
+	export class AgentMemory {
+	    agent: string;
+	    source: string;
+	    files: number;
+	    bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AgentMemory(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.agent = source["agent"];
+	        this.source = source["source"];
+	        this.files = source["files"];
+	        this.bytes = source["bytes"];
+	    }
+	}
 	export class CompletionCitation {
 	    key: string;
 	    type: string;
@@ -255,6 +273,34 @@ export namespace core {
 	        this.steps = source["steps"];
 	    }
 	}
+	export class LatexmkrcHints {
+	    file: string;
+	    engine: string;
+	    engineFrom: string;
+	    shellEscape: boolean;
+	    bibtexUse: number;
+	    biber: boolean;
+	    outDir: string;
+	    auxDir: string;
+	    forceMode: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LatexmkrcHints(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.file = source["file"];
+	        this.engine = source["engine"];
+	        this.engineFrom = source["engineFrom"];
+	        this.shellEscape = source["shellEscape"];
+	        this.bibtexUse = source["bibtexUse"];
+	        this.biber = source["biber"];
+	        this.outDir = source["outDir"];
+	        this.auxDir = source["auxDir"];
+	        this.forceMode = source["forceMode"];
+	    }
+	}
 	export class ImportPreview {
 	    canceled: boolean;
 	    id: string;
@@ -277,6 +323,13 @@ export namespace core {
 	    notUtf8: string[];
 	    symlinks: string[];
 	    rcFiles: string[];
+	    rcHints?: LatexmkrcHints;
+	    exactFiles: number;
+	    exactBytes: number;
+	    excluded: string[];
+	    excludedCount: number;
+	    excludedHidden: boolean;
+	    agentMemories: AgentMemory[];
 	    freeBytes: number;
 	    large: boolean;
 	    canCopy: boolean;
@@ -310,6 +363,13 @@ export namespace core {
 	        this.notUtf8 = source["notUtf8"];
 	        this.symlinks = source["symlinks"];
 	        this.rcFiles = source["rcFiles"];
+	        this.rcHints = this.convertValues(source["rcHints"], LatexmkrcHints);
+	        this.exactFiles = source["exactFiles"];
+	        this.exactBytes = source["exactBytes"];
+	        this.excluded = source["excluded"];
+	        this.excludedCount = source["excludedCount"];
+	        this.excludedHidden = source["excludedHidden"];
+	        this.agentMemories = this.convertValues(source["agentMemories"], AgentMemory);
 	        this.freeBytes = source["freeBytes"];
 	        this.large = source["large"];
 	        this.canCopy = source["canCopy"];
@@ -335,6 +395,7 @@ export namespace core {
 		    return a;
 		}
 	}
+	
 	
 	export class OutlineItem {
 	    level: number;
@@ -728,6 +789,7 @@ export namespace main {
 	    name: string;
 	    mainFile: string;
 	    includeGit: boolean;
+	    mode: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ImportOptions(source);
@@ -739,6 +801,7 @@ export namespace main {
 	        this.name = source["name"];
 	        this.mainFile = source["mainFile"];
 	        this.includeGit = source["includeGit"];
+	        this.mode = source["mode"];
 	    }
 	}
 	export class WorkspaceState {

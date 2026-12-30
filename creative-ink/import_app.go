@@ -47,7 +47,10 @@ type ImportOptions struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	MainFile   string `json:"mainFile"`   // one of the preview's mainCandidates ("" = none)
-	IncludeGit bool   `json:"includeGit"` // copy the .git history (only if the folder has one)
+	IncludeGit bool   `json:"includeGit"` // copy the .git history (only if the folder has one; always in an exact copy)
+	// Mode is "partial" (default, the filtered copy) or "exact" (an identical
+	// copy, with the agents' memory; docs/MAP.md §4.7).
+	Mode string `json:"mode"`
 }
 
 // ImportProgressEvent is import:progress.
@@ -67,6 +70,9 @@ type ImportFinishedEvent struct {
 	Canceled bool   `json:"canceled"`
 	Error    string `json:"error"`
 	Folder   string `json:"folder"`
+	// Warnings: what went wrong or is worth knowing after a successful
+	// copy (the agents' memory), never a reason to undo it.
+	Warnings []string `json:"warnings"`
 }
 
 // InspectImport asks for a folder (native dialog) and analyses it without
@@ -137,10 +143,21 @@ func (a *App) ImportProject(opts ImportOptions) error {
 	case opts.MainFile != "" && !slices.Contains(p.MainCandidates, opts.MainFile):
 		return fmt.Errorf("%q no es un documento de esa carpeta", opts.MainFile)
 	}
+	switch opts.Mode {
+	case "", core.ImportPartial:
+		opts.Mode = core.ImportPartial
+	case core.ImportExact:
+		if p.File != "" {
+			opts.Mode = core.ImportPartial // one file: there is nothing else to copy
+		}
+	default:
+		return fmt.Errorf("modo de importación desconocido: %q", opts.Mode)
+	}
+	exact := opts.Mode == core.ImportExact
 	if opts.MainFile == "" && len(p.MainCandidates) > 0 {
 		opts.MainFile = p.MainCandidates[0]
 	}
-	withGit := opts.IncludeGit && p.HasGit
+	withGit := (opts.IncludeGit || exact) && p.HasGit
 	dir := "" // a single file goes to a new quick document (chosen when copying)
 	if p.File == "" {
 		var err error
@@ -149,6 +166,9 @@ func (a *App) ImportProject(opts ImportOptions) error {
 		}
 	}
 	need := p.Bytes
+	if exact {
+		need = p.ExactBytes
+	}
 	if withGit {
 		need += p.GitBytes
 	}
@@ -166,7 +186,7 @@ func (a *App) ImportProject(opts ImportOptions) error {
 	a.importCancel = cancel
 	a.importMu.Unlock()
 
-	go a.runImport(ctx, root, dir, p, opts.MainFile, withGit)
+	go a.runImport(ctx, root, dir, p, opts.MainFile, withGit, exact)
 	return nil
 }
 
@@ -246,9 +266,9 @@ func repositoryProjectOf(root, file string) string {
 	return ""
 }
 
-func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPreview, mainRel string, withGit bool) {
+func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPreview, mainRel string, withGit, exact bool) {
 	staging := core.ImportStagingDir(root, p.ID)
-	finished := ImportFinishedEvent{ID: p.ID}
+	finished := ImportFinishedEvent{ID: p.ID, Warnings: []string{}}
 	// Held while copying: another window's cleanup (cleanStaleImports) only
 	// removes staging folders whose lock is free.
 	unlock, lockErr := core.LockFile(staging + ".lock")
@@ -285,6 +305,11 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 		return
 	}
 	total := ImportProgressEvent{ID: p.ID, TotalFiles: p.Files, TotalBytes: p.Bytes}
+	mode := core.ImportPartial
+	if exact {
+		mode = core.ImportExact
+		total.TotalFiles, total.TotalBytes = p.ExactFiles, p.ExactBytes
+	}
 	if withGit {
 		total.TotalFiles += p.GitFiles
 		total.TotalBytes += p.GitBytes
@@ -294,6 +319,7 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 	err := core.CopyTree(ctx, p.Source, staging, core.CopyOptions{
 		HiddenFiles: core.ImportHiddenFiles(),
 		IncludeGit:  withGit,
+		Exact:       exact,
 		Progress: func(c core.CopyProgress) {
 			if now := time.Now(); now.Sub(last) >= importProgressEvery {
 				last = now
@@ -304,7 +330,7 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 		},
 	})
 	if err == nil {
-		err = core.FinishImport(staging, dir, mainRel, p, withGit)
+		err = core.FinishImport(staging, dir, mainRel, p, withGit, mode)
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -314,6 +340,10 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 	default:
 		finished.Success, finished.Folder = true, dir
 		a.forgetImport(p.ID)
+		if exact {
+			home, _ := os.UserHomeDir()
+			finished.Warnings = append(finished.Warnings, core.CopyAgentMemories(home, p.Source, dir)...)
+		}
 	}
 }
 

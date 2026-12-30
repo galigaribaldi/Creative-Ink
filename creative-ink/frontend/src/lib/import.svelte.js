@@ -13,12 +13,17 @@ export const FILE_DROP = 'drop:paths' // files/folders dropped from the system (
 
 /**
  * @typedef {{ file: string, line: number, ref: string, exists: boolean }} ExternalRef
+ * @typedef {{ file: string, engine: string, engineFrom: string, shellEscape: boolean, bibtexUse: number, biber: boolean,
+ *   outDir: string, auxDir: string, forceMode: boolean }} LatexmkrcHints
+ * @typedef {{ agent: string, source: string, files: number, bytes: number }} AgentMemory
  * @typedef {{
  *   canceled: boolean, id: string, source: string, file: string, inPlaceSingle: boolean, proposedName: string, files: number, bytes: number,
  *   hasGit: boolean, gitRoot: string, gitFiles: number, gitBytes: number,
  *   documents: string[], documentCount: number, collection: boolean, mainCandidates: string[],
  *   externalRefs: ExternalRef[], externalRefCount: number, notUtf8: string[], symlinks: string[], rcFiles: string[],
  *   freeBytes: number, large: boolean, canCopy: boolean, copyBlocked: string,
+ *   rcHints: LatexmkrcHints | null, exactFiles: number, exactBytes: number,
+ *   excluded: string[], excludedCount: number, excludedHidden: boolean, agentMemories: AgentMemory[],
  *   notices: import('./workspace.svelte.js').LocationNotice[]
  * }} ImportPreview
  * @typedef {{ files: number, bytes: number, totalFiles: number, totalBytes: number }} ImportProgress
@@ -54,7 +59,7 @@ export async function startImport() {
 }
 
 /** Starts the copy; the outcome arrives with import:finished. */
-export async function copyImport(/** @type {{ name: string, mainFile: string, includeGit: boolean }} */ choice) {
+export async function copyImport(/** @type {{ name: string, mainFile: string, includeGit: boolean, mode: 'partial' | 'exact' }} */ choice) {
   if (!importer.preview || importer.copying) return
   importer.error = ''
   try {
@@ -94,7 +99,7 @@ export function listenImportEvents() {
     EventsOn(IMPORT_PROGRESS, (/** @type {ImportProgress & { id: string }} */ event) => {
       if (event.id === importer.preview?.id) importer.progress = event
     }),
-    EventsOn(IMPORT_FINISHED, async (/** @type {{ id: string, success: boolean, canceled: boolean, error: string, folder: string }} */ event) => {
+    EventsOn(IMPORT_FINISHED, async (/** @type {{ id: string, success: boolean, canceled: boolean, error: string, folder: string, warnings: string[] }} */ event) => {
       if (event.id !== importer.preview?.id) return
       importer.copying = false
       if (event.success) {
@@ -102,6 +107,8 @@ export function listenImportEvents() {
         const error = await openProject(event.folder)
         if (error) importer.error = error
         else closeImport()
+        // The agents' memory of an exact copy (never undoes the import).
+        if (event.warnings?.length) showToast(event.warnings.join(' '))
       } else {
         importer.error = event.canceled ? 'Copia cancelada: no se creó nada.' : `No se pudo importar: ${event.error}`
       }

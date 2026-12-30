@@ -495,6 +495,9 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 					})
 				}
 				event := CompileFinishedEvent{Result: r, File: a.compilingDoc}
+				if !r.Success && !r.Canceled && a.compilingDoc != "" {
+					event.Logs = withRCHints(event.Logs, filepath.Dir(a.compilingDoc), a.trustInfoFor(filepath.Dir(a.compilingDoc)).NeedsNoRC(), false)
+				}
 				// Canceled: a newer request made it obsolete and the next run
 				// starts at once; nothing to publish.
 				if r.Success && !r.Canceled {
@@ -1379,7 +1382,7 @@ func (a *App) ciEnv(runID int, output io.Writer) ci.Env {
 				File:   target,
 			}
 			if err != nil {
-				event.Logs = err.Error() + "\n\n" + report
+				event.Logs = withRCHints(err.Error()+"\n\n"+report, filepath.Dir(target), false, true)
 			} else {
 				// Already under the compile lock (see ci.Env.BuildFinished).
 				event.Logs = "Compilado con ci compile."
@@ -1986,4 +1989,14 @@ func freshDiagnostics(target, folder string, started time.Time) []compiler.Diagn
 		return result
 	}
 	return compiler.ParseDiagnostics(data, filepath.Dir(target), folder)
+}
+
+// withRCHints appends to the logs of a failed compilation what the
+// .latexmkrc of dir expected and Creative-ink did not do (core.FailureHints).
+func withRCHints(logs, dir string, noRC, viaCI bool) string {
+	hints := core.FailureHints(dir, noRC, viaCI)
+	if hints == "" {
+		return logs
+	}
+	return strings.TrimRight(logs, "\n") + "\n\n" + hints
 }

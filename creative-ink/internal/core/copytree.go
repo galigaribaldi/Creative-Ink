@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -25,6 +26,12 @@ type CopyOptions struct {
 	// (worktree or submodule) is never copied: it points to the original
 	// repository, and git commands in the copy would act on it.
 	IncludeGit bool
+	// Exact is the "copia exacta" of an import (docs/MAP.md §4.7): every
+	// folder and regular file, hidden ones, build artifacts, node_modules
+	// and .git included, so the copy is identical to the original (git sees
+	// no difference). Symlinks, special files and a .git *file* are still
+	// never copied. HiddenFiles and IncludeGit do not apply.
+	Exact bool
 	// MaxFiles / MaxBytes bound the copy (0 = no limit).
 	MaxFiles int
 	MaxBytes int64
@@ -53,6 +60,8 @@ type copyEntry struct {
 	mode fs.FileMode
 	git  bool // inside a .git directory: copied raw
 	dir  bool // a folder (created even if it stays empty)
+	// modTime is kept on the copy (not for templates, whose text changes).
+	modTime time.Time
 }
 
 // walkCopyable lists what CopyTree copies from src, calling fn for every
@@ -79,13 +88,16 @@ func walkCopyable(ctx context.Context, src string, opts CopyOptions, fn func(cop
 			return nil
 		case d.IsDir():
 			switch {
-			case inGit, name == ".git" && opts.IncludeGit:
+			case opts.Exact, inGit, name == ".git" && opts.IncludeGit:
 			case hidden || skippedDirs[name]:
 				return filepath.SkipDir
 			}
 			return fn(copyEntry{rel: rel, git: inGit || name == ".git", dir: true})
 		case !d.Type().IsRegular():
 			return nil
+		case name == ".git" && !inGit:
+			return nil // a worktree or submodule pointer: it would act on the original repository
+		case opts.Exact:
 		case !inGit && (hidden && !opts.HiddenFiles[name] || isBuildArtifact(name)):
 			return nil
 		}
@@ -93,7 +105,7 @@ func walkCopyable(ctx context.Context, src string, opts CopyOptions, fn func(cop
 		if err != nil {
 			return err
 		}
-		return fn(copyEntry{rel: rel, size: info.Size(), mode: info.Mode().Perm(), git: inGit})
+		return fn(copyEntry{rel: rel, size: info.Size(), mode: info.Mode().Perm(), git: inGit, modTime: info.ModTime()})
 	})
 }
 
@@ -109,15 +121,23 @@ func isUnderGitDir(rel string) bool {
 }
 
 // CopyTree copies src into dst (created if needed) with opts. It never
-// replaces a file: dst is expected to be new. Cancelling ctx stops it; the
-// caller removes the half-made copy.
+// replaces a file: dst is expected to be new. Files keep their modification
+// time (except with a Title), and with Exact so do folders. Cancelling ctx
+// stops it; the caller removes the half-made copy.
 func CopyTree(ctx context.Context, src, dst string, opts CopyOptions) error {
 	var progress CopyProgress
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
-	return walkCopyable(ctx, src, opts, func(e copyEntry) error {
+	var dirs []copyEntry // their times are set last: creating a file inside changes them
+	err := walkCopyable(ctx, src, opts, func(e copyEntry) error {
 		if e.dir {
+			if opts.Exact {
+				if info, err := os.Stat(filepath.Join(src, e.rel)); err == nil {
+					e.modTime = info.ModTime()
+					dirs = append(dirs, e)
+				}
+			}
 			return os.MkdirAll(filepath.Join(dst, e.rel), 0o755)
 		}
 		if progress.Files++; opts.MaxFiles > 0 && progress.Files > opts.MaxFiles {
@@ -129,11 +149,21 @@ func CopyTree(ctx context.Context, src, dst string, opts CopyOptions) error {
 		if err := copyOneFile(filepath.Join(src, e.rel), filepath.Join(dst, e.rel), e, opts.Title); err != nil {
 			return err
 		}
+		if opts.Title == "" && !e.modTime.IsZero() {
+			_ = os.Chtimes(filepath.Join(dst, e.rel), e.modTime, e.modTime) // best effort: the content is what matters
+		}
 		if opts.Progress != nil {
 			opts.Progress(progress)
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- { // deepest first
+		_ = os.Chtimes(filepath.Join(dst, dirs[i].rel), dirs[i].modTime, dirs[i].modTime)
+	}
+	return nil
 }
 
 // copyOneFile copies a file without replacing one, keeping its permissions

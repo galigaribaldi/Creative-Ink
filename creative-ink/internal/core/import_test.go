@@ -144,7 +144,7 @@ func TestCopyTreeAndFinishImportOfAWholeRepository(t *testing.T) {
 
 	dir, err := ImportedProjectDir(repo, "Tesis de Maestría")
 	require.NoError(t, err)
-	require.NoError(t, FinishImport(staging, dir, "main.tex", p, true))
+	require.NoError(t, FinishImport(staging, dir, "main.tex", p, true, ImportPartial))
 
 	data, err := os.ReadFile(filepath.Join(dir, "main.tex"))
 	require.NoError(t, err)

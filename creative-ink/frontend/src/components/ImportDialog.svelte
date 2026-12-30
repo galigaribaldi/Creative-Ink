@@ -3,7 +3,9 @@
   // wrote the notices; this asks for the name, the main file and the
   // history, and offers the two ways: copy into the repository or open in
   // place. With git (or for a collection) opening in place is the
-  // recommended, primary action.
+  // recommended, primary action. A folder can be copied two ways (decision
+  // of 2026-12-30): the partial copy (default, filtered) or the exact copy
+  // (identical, with .git and the AI agents' memory).
   import { untrack } from 'svelte'
   import { cancelImport, closeImport, copyImport, importer, openInPlace } from '../lib/import.svelte.js'
   import NoticeList from './NoticeList.svelte'
@@ -16,6 +18,8 @@
   let mainFile = $state(initial.mainCandidates[0] ?? '')
   let includeGit = $state(initial.hasGit) // decided on 2026-11-10: .git is copied
   let busy = $state(false)
+  /** @type {'partial' | 'exact'} */
+  let mode = $state('partial')
 
   let underGit = $derived(preview.hasGit || preview.gitRoot !== '')
   let copyFirst = $derived(preview.canCopy && !underGit)
@@ -32,7 +36,7 @@
   async function copy() {
     if (!name.trim() && !preview.file) return // a file goes to a new quick document
     busy = true
-    await copyImport({ name, mainFile, includeGit })
+    await copyImport({ name, mainFile, includeGit, mode })
     busy = false
   }
 
@@ -78,7 +82,35 @@
             </select>
           </label>
         {/if}
-        {#if preview.hasGit}
+        <fieldset class="modes" disabled={importer.copying}>
+          <legend>Tipo de copia</legend>
+          <div class="segments">
+            <label class:selected={mode === 'partial'}>
+              <input type="radio" bind:group={mode} value="partial" />
+              <span class="title">Copia parcial (recomendada)</span>
+              <span class="detail">{preview.files} archivos · {size(preview.bytes)}</span>
+            </label>
+            <label class:selected={mode === 'exact'}>
+              <input type="radio" bind:group={mode} value="exact" />
+              <span class="title">Copia exacta</span>
+              <span class="detail">
+                {preview.exactFiles + preview.gitFiles} archivos · {size(preview.exactBytes + preview.gitBytes)}
+              </span>
+            </label>
+          </div>
+          <small>
+            {#if mode === 'partial'}
+              Sin auxiliares, carpetas ocultas ni node_modules{preview.excludedCount
+                ? ` (se omiten ${preview.excludedCount})`
+                : ''}.
+            {:else}
+              Idéntica al original: todo, con el historial git{preview.agentMemories.length
+                ? ' y la memoria de los agentes de IA'
+                : ''}.
+            {/if}
+          </small>
+        </fieldset>
+        {#if preview.hasGit && mode === 'partial'}
           <label class="check">
             <input type="checkbox" bind:checked={includeGit} disabled={importer.copying} />
             <span>Incluir el historial git (.git · {size(preview.gitBytes)})</span>
@@ -190,6 +222,71 @@
   label span {
     color: var(--text-secondary);
     font-size: var(--text-xs);
+  }
+
+  .modes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  legend {
+    padding: 0;
+    margin-bottom: 0.25rem;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+  }
+
+  /* Segmented control: the selected side is neutral (the accent is only for
+     the primary action, A2). */
+  .segments {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+
+  .segments label {
+    gap: 0.1rem;
+    padding: 0.45rem 0.6rem;
+    cursor: pointer;
+    transition: background-color var(--transition);
+  }
+
+  .segments label + label {
+    border-left: 1px solid var(--border-strong);
+  }
+
+  .segments label:hover {
+    background: var(--surface-hover);
+  }
+
+  .segments label.selected {
+    background: var(--surface-active);
+  }
+
+  .segments input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .segments label:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .segments .title {
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+  }
+
+  .segments label.selected .title {
+    font-weight: 600;
   }
 
   label.check {

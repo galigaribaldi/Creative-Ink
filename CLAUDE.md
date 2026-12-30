@@ -123,6 +123,9 @@ Secciones 1–24: **integradas en `main` y `DEV`**: 1–20 hasta `088c89e` (2026
 | 25 | Prerrequisitos del catálogo (C0, solo en `DEV`): confianza por origen de la plantilla, `go.work` ignorado, tipos `enum`/`list` y `templates.sources` solo de usuario, detección de motores y `HasFiles`, comillas en `ci`, `compile.engine` (`afa1521`; `AppVersion = "1.0.0"`), Biber/BibTeX en `ci compile completo`, tests sin red en `creative-ink/integrationtest/` (C0 #7, `8e042f1`), diseño C1 (`7bbd111`) | MAP §4.8 |
 | 26 | Terminal real (PTY + xterm.js; solo en `DEV`): perfil de Terminal.app, hasta 8 sesiones en grupos de 4 paneles, Terminal CI y Terminal lado a lado, avisos de ubicación en el historial de la Terminal CI (`clear`/`cls`), tema de la salida de `ci` | MAP §4.3.4 |
 
+### Importar: copia exacta / copia parcial (2026-12-30, rama propuesta `DEV-feat-Importar-copia-exacta`; pendiente de commits y de probar en `wails dev`)
+Hecho por Claude (sin Codex, por petición del usuario). El diálogo de importación elige **Copia parcial** (por defecto) o **Copia exacta** (idéntica, con `.git` y la memoria de los agentes de IA); el `.latexmkrc` se lee como texto para guardar su motor en la capa del proyecto y explicar los fallos. Detalle en MAP §4.7 ("Copia exacta y copia parcial"). No se tocó la copia de la tesis del probador ni `stash@{0}`.
+
 ### Pendiente: pruebas de rendimiento con la tesis (antes `DEV-feat-Rendimiento-latex`)
 Pruebas de rendimiento con la tesis (unas 200 páginas, imágenes pesadas, TikZ, bibliografía) antes de pasar a otra cosa. El plan de medición está en `docs/MAP.md` §4.5 ("Cómo medir antes de decidir").
 - [ ] Programador: reiniciar `wails dev` y probar la Sección 20: abrir sin compilar (PDF `cached`), `ci config autocompile on|off`, ⌘S, `ci compile completo` con progreso y "Salida completa", el aviso "⚠ Proyecto grande" y escribir con la vista previa recargándose

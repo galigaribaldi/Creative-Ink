@@ -225,6 +225,19 @@ func ImportNotices(p ImportPreview) []LocationNotice {
 			size.Text += fmt.Sprintf(", más el historial git: %d archivos (%s)", p.GitFiles, FormatBytes(p.GitBytes))
 		}
 		size.Text += ". El original no se modifica."
+		if p.File == "" {
+			size.Title = "Tamaño de la copia"
+			size.Text = "Copia parcial (recomendada): " + strings.Replace(size.Text, "Se copiarán", "se copiarán", 1)
+			if p.ExcludedCount > 0 {
+				size.Text += fmt.Sprintf(" Deja fuera %d elementos que no son del documento (auxiliares de LaTeX, carpetas ocultas, node_modules…; p. ej. %s).",
+					p.ExcludedCount, strings.Join(firstN(p.Excluded, 4), ", "))
+			}
+			size.Text += fmt.Sprintf(" Copia exacta: %d archivos (%s)", p.ExactFiles, FormatBytes(p.ExactBytes))
+			if p.HasGit {
+				size.Text += fmt.Sprintf(" más el historial git (%s, siempre incluido)", FormatBytes(p.GitBytes))
+			}
+			size.Text += ", idéntica al original."
+		}
 		if p.Large {
 			size.Level = NoticeWarning
 			size.Title = "Copia muy grande: puede tardar"
@@ -254,13 +267,47 @@ func ImportNotices(p ImportPreview) []LocationNotice {
 			Steps: []string{},
 		})
 	}
-	if len(p.RCFiles) > 0 {
+	if p.HasGit && p.ExcludedHidden && !p.Collection && p.File == "" {
 		out = append(out, LocationNotice{
-			ID: "import-rc", Level: NoticeInfo, Title: "Configuración de latexmk",
-			Text: "Se copia " + strings.Join(p.RCFiles, " y ") + " pero sin confianza: la primera compilación usa -norc y " +
-				"te preguntará si confías en él (es código que latexmk ejecuta).",
+			ID: "import-partial-hidden", Level: NoticeWarning, Title: "La copia parcial deja fuera configuración oculta",
+			Text: "La copia parcial no copia carpetas y archivos ocultos como .claude, .github o .vscode. Si git los sigue, " +
+				"en la copia aparecerán como borrados (git status). Para una copia idéntica al repositorio, elige «Copia exacta».",
 			Steps: []string{},
 		})
+	}
+	if len(p.AgentMemories) > 0 && !p.Collection && p.File == "" {
+		var who []string
+		for _, m := range p.AgentMemories {
+			who = append(who, fmt.Sprintf("%s (%d archivos)", m.Agent, m.Files))
+		}
+		out = append(out, LocationNotice{
+			ID: "import-agent-memory", Level: NoticeInfo, Title: "Memoria de agentes de IA",
+			Text: "Hay memoria de " + strings.Join(who, ", ") + " sobre esta carpeta, guardada fuera de ella y ligada a su ruta. " +
+				"Solo la «Copia exacta» la copia a la ruta nueva (sin sustituir notas que ya existan); con la copia parcial, el agente " +
+				"empezará sin ella en la copia.",
+			Steps: []string{},
+		})
+	}
+	if len(p.RCFiles) > 0 {
+		text := "Se copia " + strings.Join(p.RCFiles, " y ") + " pero sin confianza: la primera compilación usa -norc y " +
+			"te preguntará si confías en él (es código que latexmk ejecuta)."
+		if p.RCHints != nil {
+			if sum := p.RCHints.Summary(); sum != "" {
+				text += " Indica: " + sum + "."
+			}
+			if p.RCHints.Engine != "" {
+				text += " La copia compilará con " + p.RCHints.Engine + " (compile.engine del proyecto), aunque el .latexmkrc siga restringido."
+			}
+		}
+		out = append(out, LocationNotice{ID: "import-rc", Level: NoticeInfo, Title: "Configuración de latexmk", Text: text, Steps: []string{}})
+		if p.RCHints != nil && p.RCHints.ShellEscape {
+			out = append(out, LocationNotice{
+				ID: "import-shell-escape", Level: NoticeWarning, Title: "El documento espera --shell-escape",
+				Text: "El .latexmkrc activa --shell-escape (minted, externalización de TikZ…). Creative-ink no lo pasa: si faltan las " +
+					"figuras externalizadas o la caché de minted, el documento no compilará igual.",
+				Steps: []string{},
+			})
+		}
 	}
 	if len(p.NotUTF8) > 0 {
 		out = append(out, LocationNotice{
@@ -299,4 +346,12 @@ func FormatBytes(n int64) string {
 		return fmt.Sprintf("%d KB", (n+1023)>>10)
 	}
 	return fmt.Sprintf("%d bytes", n)
+}
+
+// firstN returns at most n elements of list.
+func firstN(list []string, n int) []string {
+	if len(list) > n {
+		return list[:n]
+	}
+	return list
 }
