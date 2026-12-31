@@ -16,7 +16,7 @@ import (
 // Tab completion all come from here, so they never drift from what runs.
 type CommandDef struct {
 	Name        string // first word after `ci`: "compile"
-	Usage       string // "ci compile <rapido|borrador|completo|solo <capítulo>>"
+	Usage       string // "ci compile <rapido|borrador|completo|solo <archivo>>"
 	Description string
 	// Subcommands are the concrete forms shown in the help and the guide
 	// and offered by Tab completion.
@@ -68,13 +68,13 @@ func init() {
 		},
 		{
 			Name:        "compile",
-			Usage:       "ci compile <rapido|borrador|completo|solo <capítulo>>",
-			Description: "Compilaciones manuales con el motor de compile.engine (traducción del Makefile de la tesis)",
+			Usage:       "ci compile <rapido|borrador|completo|solo <archivo>>",
+			Description: "Compilaciones manuales con el motor de compile.engine, para cualquier documento",
 			Subcommands: []Subcommand{
 				{"compile rapido", "Una pasada con el motor de compile.engine"},
-				{"compile borrador", `Dos pasadas con el motor de compile.engine, sin imágenes (requiere \borrador)`},
+				{"compile borrador", `Dos pasadas con graphicx en modo draft: marcos en lugar de imágenes, misma paginación`},
 				{"compile completo", "Motor de compile.engine → BibTeX/Biber → motor → motor"},
-				{"compile solo <capítulo>", `Dos pasadas con el motor de compile.engine (\SoloCapitulo) → <doc>_<capítulo>.pdf`},
+				{"compile solo <archivo>", `Dos pasadas con \includeonly{<archivo>} (un \include del documento) → <doc>_<archivo>.pdf`},
 			},
 			Run: runCompile,
 		},
@@ -83,7 +83,7 @@ func init() {
 			Usage:       "ci clean <tikz|all>",
 			Description: "Borra archivos generados",
 			Subcommands: []Subcommand{
-				{"clean tikz", "Borra la caché de Figures/TiKz_Libraries/externalized"},
+				{"clean tikz", `Borra las figuras externalizadas de TikZ (prefijo de \tikzexternalize)`},
 				{"clean all", "latexmk -C y auxiliares restantes (incluye el PDF)"},
 			},
 			Run: runClean,

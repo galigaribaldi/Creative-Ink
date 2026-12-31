@@ -43,9 +43,12 @@ const (
 
 // gitSaveSteps explain how to keep changes in git, from the Shell tab or
 // the system terminal.
+// Never "git add -A": it would also stage what should not be versioned
+// (secrets, builds, files of another tool).
 var gitSaveSteps = []string{
 	"git status                     ← qué archivos cambiaron",
-	"git add -A                     ← prepara todos los cambios",
+	"git diff <archivo>             ← revisa qué cambió en cada uno",
+	"git add <archivo> <archivo>…   ← prepara solo los archivos que cambiaste tú",
 	`git commit -m "Describe el cambio"  ← los guarda en el historial local`,
 	"git push                       ← los sube al remoto (GitHub, GitLab…)",
 	"Para credenciales o el editor del commit, usa «Terminal del sistema» (pestaña Shell).",
@@ -152,18 +155,26 @@ func GitCopyNotice(info ImportInfo) LocationNotice {
 	if info.WithHistory {
 		n.Text = fmt.Sprintf("Este proyecto se copió de %s con su historial (.git). Los cambios que hagas aquí NO llegan al original: "+
 			"guárdalos en git y súbelos al remoto desde esta copia; después, en el original, tráelos con git pull:", info.From)
-		n.Steps = append(slices.Clone(gitSaveSteps[:4]), "En el original: git pull   ← trae los cambios de la copia")
+		n.Steps = append(slices.Clone(gitSaveSteps[:5]), "En el original: git pull   ← trae los cambios de la copia")
+		if info.LFS {
+			n.Text += " " + lfsAdvice
+		}
 		return n
 	}
 	n.Text = fmt.Sprintf("Este proyecto se copió de %s, que forma parte del repositorio git %s. La copia NO tiene historial: "+
 		"los cambios que hagas aquí no llegan a git. Para conservarlos en el repositorio:", info.From, info.GitRoot)
 	n.Steps = []string{
 		"1. Copia los archivos cambiados de vuelta a " + info.From,
-		"2. Allí: git add -A  y  git commit -m \"Describe el cambio\"  y  git push",
+		"2. Allí: git status, git add <archivo>… (solo los que cambiaste), git commit -m \"Describe el cambio\" y git push",
 		"O trabaja directamente en el original: Inicio → Importar proyecto… → Abrir en su ubicación.",
 	}
 	return n
 }
+
+// lfsAdvice explains Git LFS to someone who works in a copy.
+const lfsAdvice = "El repositorio usa Git LFS (filter=lfs en .gitattributes): instala git-lfs y ejecuta «git lfs install» " +
+	"(una vez por cuenta) antes de usar git aquí. Sin él, git verá los archivos grandes como modificados y un commit " +
+	"los guardaría como archivos normales."
 
 // GitCopyNoteFile is the content of COPIA-DE-GIT.md, so the warning
 // travels with the folder, even outside Creative-ink.
@@ -275,6 +286,39 @@ func ImportNotices(p ImportPreview) []LocationNotice {
 			Steps: []string{},
 		})
 	}
+	if p.SensitiveCount > 0 && !p.Collection && p.File == "" {
+		out = append(out, LocationNotice{
+			ID: "import-sensitive", Level: NoticeWarning, Title: "Archivos con posibles secretos",
+			Text: fmt.Sprintf("%d archivos parecen guardar claves o configuración personal (p. ej. %s): ninguna copia los incluye, "+
+				"se quedan en el original. Si de verdad los necesitas en la copia, marca «Incluir archivos con secretos» en la copia exacta.",
+				p.SensitiveCount, strings.Join(firstN(p.Sensitive, 4), ", ")),
+			Steps: []string{},
+		})
+	}
+	if p.HasLFS && p.HasGit && !p.Collection {
+		out = append(out, LocationNotice{
+			ID: "import-lfs", Level: NoticeWarning, Title: "Repositorio con Git LFS",
+			Text:  lfsAdvice + " Si el original se clonó sin git-lfs, sus imágenes son solo punteros de texto y el documento no compilará en ninguno de los dos.",
+			Steps: []string{},
+		})
+	}
+	if p.OriginRefCount > 0 && !p.Collection && p.File == "" {
+		var where []string
+		seen := map[string]bool{}
+		for _, r := range p.OriginRefs {
+			if !seen[r.File] && len(where) < 4 {
+				seen[r.File] = true
+				where = append(where, fmt.Sprintf("%s:%d", r.File, r.Line))
+			}
+		}
+		out = append(out, LocationNotice{
+			ID: "import-origin-paths", Level: NoticeWarning, Title: "Archivos que apuntan a la carpeta original",
+			Text: fmt.Sprintf("%d líneas citan la ruta de la carpeta original (p. ej. %s). En la copia seguirían leyendo o ejecutando "+
+				"los archivos del original (hooks de .claude/settings.json, un Makefile, scripts, .vscode…). Creative-ink no los "+
+				"cambia: revísalos después de copiar y pon la ruta nueva (o una relativa).", p.OriginRefCount, strings.Join(where, ", ")),
+			Steps: []string{},
+		})
+	}
 	if len(p.AgentMemories) > 0 && !p.Collection && p.File == "" {
 		var who []string
 		for _, m := range p.AgentMemories {
@@ -323,6 +367,32 @@ func ImportNotices(p ImportPreview) []LocationNotice {
 			Text:  fmt.Sprintf("%d enlaces simbólicos no se copian (podrían apuntar fuera de la carpeta).", len(p.Symlinks)),
 			Steps: []string{},
 		})
+	}
+	return out
+}
+
+// ImportAfterWarnings are the reminders shown when an import finishes
+// (import:finished.warnings): what the user still has to check in the copy.
+func ImportAfterWarnings(p ImportPreview, exact, includedSensitive bool) []string {
+	out := []string{}
+	if p.File != "" {
+		return out
+	}
+	if p.SensitiveCount > 0 {
+		if includedSensitive {
+			out = append(out, fmt.Sprintf("Se copiaron %d archivos con posibles secretos: no los subas a git ni los compartas.", p.SensitiveCount))
+		} else {
+			out = append(out, fmt.Sprintf("%d archivos con posibles secretos se quedaron en el original (p. ej. %s).", p.SensitiveCount, strings.Join(firstN(p.Sensitive, 2), ", ")))
+		}
+	}
+	var copied []string // files with origin paths that are in the copy
+	for _, r := range p.OriginRefs {
+		if (exact || partialExclusion(filepath.FromSlash(r.File), false) == "") && !slices.Contains(copied, r.File) {
+			copied = append(copied, r.File)
+		}
+	}
+	if len(copied) > 0 {
+		out = append(out, "Revisa en la copia las rutas a la carpeta original: "+strings.Join(firstN(copied, 3), ", ")+".")
 	}
 	return out
 }

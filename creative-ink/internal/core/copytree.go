@@ -32,6 +32,10 @@ type CopyOptions struct {
 	// no difference). Symlinks, special files and a .git *file* are still
 	// never copied. HiddenFiles and IncludeGit do not apply.
 	Exact bool
+	// SkipSensitive leaves out files that look like secrets (IsSensitiveFile:
+	// .env, .claude/settings.local.json, private keys…), also with Exact.
+	// Never applies inside .git.
+	SkipSensitive bool
 	// MaxFiles / MaxBytes bound the copy (0 = no limit).
 	MaxFiles int
 	MaxBytes int64
@@ -97,6 +101,8 @@ func walkCopyable(ctx context.Context, src string, opts CopyOptions, fn func(cop
 			return nil
 		case name == ".git" && !inGit:
 			return nil // a worktree or submodule pointer: it would act on the original repository
+		case opts.SkipSensitive && !inGit && IsSensitiveFile(rel):
+			return nil
 		case opts.Exact:
 		case !inGit && (hidden && !opts.HiddenFiles[name] || isBuildArtifact(name)):
 			return nil

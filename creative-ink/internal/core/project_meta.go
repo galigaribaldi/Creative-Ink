@@ -39,6 +39,8 @@ type ImportInfo struct {
 	// Mode is how it was copied: "partial" (filtered) or "exact" (identical;
 	// "" in imports older than 2026-12-30, which were partial).
 	Mode string `json:"mode,omitempty"`
+	// LFS: the repository uses Git LFS (the git-copy notice says to install it).
+	LFS bool `json:"lfs,omitempty"`
 }
 
 // LoadProjectMeta reads folder/.creative-ink-meta. A missing file is not an

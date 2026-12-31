@@ -24,6 +24,8 @@ export const FILE_DROP = 'drop:paths' // files/folders dropped from the system (
  *   freeBytes: number, large: boolean, canCopy: boolean, copyBlocked: string,
  *   rcHints: LatexmkrcHints | null, exactFiles: number, exactBytes: number,
  *   excluded: string[], excludedCount: number, excludedHidden: boolean, agentMemories: AgentMemory[],
+ *   sensitive: string[], sensitiveCount: number, sensitiveBytes: number,
+ *   originRefs: { file: string, line: number }[], originRefCount: number, hasLfs: boolean,
  *   notices: import('./workspace.svelte.js').LocationNotice[]
  * }} ImportPreview
  * @typedef {{ files: number, bytes: number, totalFiles: number, totalBytes: number }} ImportProgress
@@ -59,7 +61,7 @@ export async function startImport() {
 }
 
 /** Starts the copy; the outcome arrives with import:finished. */
-export async function copyImport(/** @type {{ name: string, mainFile: string, includeGit: boolean, mode: 'partial' | 'exact' }} */ choice) {
+export async function copyImport(/** @type {{ name: string, mainFile: string, includeGit: boolean, mode: 'partial' | 'exact', includeSensitive: boolean }} */ choice) {
   if (!importer.preview || importer.copying) return
   importer.error = ''
   try {

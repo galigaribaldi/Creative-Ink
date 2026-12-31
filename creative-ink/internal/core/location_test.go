@@ -131,5 +131,12 @@ func TestGitCopyNoteExplainsHowToKeepTheOriginalInSync(t *testing.T) {
 	assert.Contains(t, part, "NO tiene historial")
 	assert.Contains(t, part, "/home/u/repo/Registro1")
 	assert.Contains(t, part, "Abrir en su ubicación")
-	assert.Len(t, gitSaveSteps, 5, "GitCopyNotice must not alter the shared steps")
+	assert.Len(t, gitSaveSteps, 6, "GitCopyNotice must not alter the shared steps")
+	for _, note := range []string{whole, part} {
+		assert.NotContains(t, note, "git add -A", "never advise staging everything")
+		assert.NotContains(t, note, "LFS")
+	}
+
+	lfs := GitCopyNoteFile(ImportInfo{From: "/home/u/tesis", GitRoot: "/home/u/tesis", WithHistory: true, LFS: true})
+	assert.Contains(t, lfs, "git lfs install")
 }

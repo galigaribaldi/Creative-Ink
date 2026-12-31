@@ -125,6 +125,7 @@ Secciones 1–24: **integradas en `main` y `DEV`**: 1–20 hasta `088c89e` (2026
 
 ### Importar: copia exacta / copia parcial (2026-12-30, rama propuesta `DEV-feat-Importar-copia-exacta`; pendiente de commits y de probar en `wails dev`)
 Hecho por Claude (sin Codex, por petición del usuario). El diálogo de importación elige **Copia parcial** (por defecto) o **Copia exacta** (idéntica, con `.git` y la memoria de los agentes de IA); el `.latexmkrc` se lee como texto para guardar su motor en la capa del proyecto y explicar los fallos. Detalle en MAP §4.7 ("Copia exacta y copia parcial"). No se tocó la copia de la tesis del probador ni `stash@{0}`.
+**Segunda tanda (misma rama, 2026-12-30):** secretos fuera de la copia por defecto (`core.IsSensitiveFile`, casilla en la copia exacta), aviso de rutas a la carpeta original, aviso de Git LFS y consejo de git sin `git add -A`; `ci compile borrador`, `ci compile solo <archivo>` (exige `\include`) y `ci clean tikz` (prefijo de `\tikzexternalize`, solo figuras con `.md5`) ya son universales (`core.ScanTeXStructure`; el Makefile de la tesis es solo referencia); `.auxlock` y `-SAVE-ERROR` ocultos en el explorador. Detalle en MAP §4.3.6 y §4.7.
 
 ### Pendiente: pruebas de rendimiento con la tesis (antes `DEV-feat-Rendimiento-latex`)
 Pruebas de rendimiento con la tesis (unas 200 páginas, imágenes pesadas, TikZ, bibliografía) antes de pasar a otra cosa. El plan de medición está en `docs/MAP.md` §4.5 ("Cómo medir antes de decidir").

@@ -51,6 +51,10 @@ type ImportOptions struct {
 	// Mode is "partial" (default, the filtered copy) or "exact" (an identical
 	// copy, with the agents' memory; docs/MAP.md §4.7).
 	Mode string `json:"mode"`
+	// IncludeSensitive (exact copy only) also copies the files that look like
+	// secrets (.env, .claude/settings.local.json, keys…); by default they
+	// stay in the original.
+	IncludeSensitive bool `json:"includeSensitive"`
 }
 
 // ImportProgressEvent is import:progress.
@@ -154,6 +158,7 @@ func (a *App) ImportProject(opts ImportOptions) error {
 		return fmt.Errorf("modo de importación desconocido: %q", opts.Mode)
 	}
 	exact := opts.Mode == core.ImportExact
+	secrets := exact && opts.IncludeSensitive
 	if opts.MainFile == "" && len(p.MainCandidates) > 0 {
 		opts.MainFile = p.MainCandidates[0]
 	}
@@ -168,6 +173,9 @@ func (a *App) ImportProject(opts ImportOptions) error {
 	need := p.Bytes
 	if exact {
 		need = p.ExactBytes
+	}
+	if secrets {
+		need += p.SensitiveBytes
 	}
 	if withGit {
 		need += p.GitBytes
@@ -186,7 +194,7 @@ func (a *App) ImportProject(opts ImportOptions) error {
 	a.importCancel = cancel
 	a.importMu.Unlock()
 
-	go a.runImport(ctx, root, dir, p, opts.MainFile, withGit, exact)
+	go a.runImport(ctx, root, dir, p, opts.MainFile, withGit, exact, secrets)
 	return nil
 }
 
@@ -266,7 +274,7 @@ func repositoryProjectOf(root, file string) string {
 	return ""
 }
 
-func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPreview, mainRel string, withGit, exact bool) {
+func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPreview, mainRel string, withGit, exact, secrets bool) {
 	staging := core.ImportStagingDir(root, p.ID)
 	finished := ImportFinishedEvent{ID: p.ID, Warnings: []string{}}
 	// Held while copying: another window's cleanup (cleanStaleImports) only
@@ -310,6 +318,10 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 		mode = core.ImportExact
 		total.TotalFiles, total.TotalBytes = p.ExactFiles, p.ExactBytes
 	}
+	if secrets {
+		total.TotalFiles += p.SensitiveCount
+		total.TotalBytes += p.SensitiveBytes
+	}
 	if withGit {
 		total.TotalFiles += p.GitFiles
 		total.TotalBytes += p.GitBytes
@@ -317,9 +329,10 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 	_ = os.RemoveAll(staging) // a leftover of a crash
 	last := time.Time{}
 	err := core.CopyTree(ctx, p.Source, staging, core.CopyOptions{
-		HiddenFiles: core.ImportHiddenFiles(),
-		IncludeGit:  withGit,
-		Exact:       exact,
+		HiddenFiles:   core.ImportHiddenFiles(),
+		IncludeGit:    withGit,
+		Exact:         exact,
+		SkipSensitive: !secrets,
 		Progress: func(c core.CopyProgress) {
 			if now := time.Now(); now.Sub(last) >= importProgressEvery {
 				last = now
@@ -344,6 +357,7 @@ func (a *App) runImport(ctx context.Context, root, dir string, p core.ImportPrev
 			home, _ := os.UserHomeDir()
 			finished.Warnings = append(finished.Warnings, core.CopyAgentMemories(home, p.Source, dir)...)
 		}
+		finished.Warnings = append(finished.Warnings, core.ImportAfterWarnings(p, exact, secrets)...)
 	}
 }
 

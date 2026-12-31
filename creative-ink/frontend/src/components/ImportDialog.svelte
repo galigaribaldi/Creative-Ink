@@ -20,6 +20,7 @@
   let busy = $state(false)
   /** @type {'partial' | 'exact'} */
   let mode = $state('partial')
+  let includeSensitive = $state(false) // secrets stay in the original unless asked (exact copy only)
 
   let underGit = $derived(preview.hasGit || preview.gitRoot !== '')
   let copyFirst = $derived(preview.canCopy && !underGit)
@@ -36,7 +37,7 @@
   async function copy() {
     if (!name.trim() && !preview.file) return // a file goes to a new quick document
     busy = true
-    await copyImport({ name, mainFile, includeGit, mode })
+    await copyImport({ name, mainFile, includeGit, mode, includeSensitive: mode === 'exact' && includeSensitive })
     busy = false
   }
 
@@ -94,7 +95,8 @@
               <input type="radio" bind:group={mode} value="exact" />
               <span class="title">Copia exacta</span>
               <span class="detail">
-                {preview.exactFiles + preview.gitFiles} archivos · {size(preview.exactBytes + preview.gitBytes)}
+                {preview.exactFiles + preview.gitFiles + (includeSensitive ? preview.sensitiveCount : 0)} archivos ·
+                {size(preview.exactBytes + preview.gitBytes + (includeSensitive ? preview.sensitiveBytes : 0))}
               </span>
             </label>
           </div>
@@ -110,6 +112,12 @@
             {/if}
           </small>
         </fieldset>
+        {#if mode === 'exact' && preview.sensitiveCount > 0}
+          <label class="check">
+            <input type="checkbox" bind:checked={includeSensitive} disabled={importer.copying} />
+            <span>Incluir archivos con posibles secretos ({preview.sensitiveCount} · {size(preview.sensitiveBytes)})</span>
+          </label>
+        {/if}
         {#if preview.hasGit && mode === 'partial'}
           <label class="check">
             <input type="checkbox" bind:checked={includeGit} disabled={importer.copying} />

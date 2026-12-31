@@ -61,6 +61,7 @@ var buildArtifacts = map[string]bool{
 	".aux": true, ".log": true, ".fls": true, ".fdb_latexmk": true, ".xdv": true,
 	".out": true, ".toc": true, ".lof": true, ".lot": true, ".bbl": true, ".blg": true,
 	".bcf": true, ".nav": true, ".snm": true, ".tmp": true,
+	".auxlock": true, // TikZ externalization lock (mode=list and make)
 }
 
 // IsTeXFile reports whether name is a LaTeX source file.
@@ -81,7 +82,8 @@ func IsEditableFile(name string) bool {
 func isBuildArtifact(name string) bool {
 	// <doc>.synctex(busy) exists only while TeX writes the SyncTeX file.
 	if strings.HasSuffix(name, ".synctex.gz") || strings.HasSuffix(name, ".synctex(busy)") ||
-		strings.HasSuffix(name, ".synctex") || strings.HasSuffix(name, ".run.xml") {
+		strings.HasSuffix(name, ".synctex") || strings.HasSuffix(name, ".run.xml") ||
+		strings.HasSuffix(name, "-SAVE-ERROR") { // copy of a failed run's output (latexmk)
 		return true
 	}
 	return buildArtifacts[strings.ToLower(filepath.Ext(name))]

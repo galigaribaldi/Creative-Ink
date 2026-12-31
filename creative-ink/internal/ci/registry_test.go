@@ -61,7 +61,7 @@ func TestInfoCompletionsStopAtPlaceholders(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "compile completo", completions["compile completo"])
-	assert.Equal(t, "compile solo ", completions["compile solo <capítulo>"])
+	assert.Equal(t, "compile solo ", completions["compile solo <archivo>"])
 	assert.Equal(t, "config get ", completions["config get <clave>"])
 	assert.Equal(t, "check ortografia ", completions["check ortografia [archivo]"])
 	assert.Equal(t, "dictionary add ", completions["dictionary add <palabras…> [--lang <idioma>] [--user]"])
@@ -93,7 +93,7 @@ func TestGuideIsGeneratedCompiledAndShown(t *testing.T) {
 		assert.Contains(t, src, `\texttt{ci `+c.Name+`}`)
 	}
 	// Registry text is escaped for LaTeX: no raw backslash commands leak in.
-	assert.Contains(t, src, `\textbackslash{}borrador`)
+	assert.Contains(t, src, `\textbackslash{}includeonly`)
 	assert.Contains(t, src, `$\to$`)
 	assert.True(t, strings.HasSuffix(src, "\\end{document}\n"))
 

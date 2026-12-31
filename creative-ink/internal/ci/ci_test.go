@@ -65,11 +65,15 @@ func (f *fakeConfig) Set(key, value string, scope config.Scope) (config.Entry, e
 	return f.layers.Resolve(k), nil
 }
 
+// testDocument is the root of newEnv: \include'd chapters for `ci compile solo`.
+const testDocument = "\\documentclass{article}\n\\begin{document}\n" +
+	"\\include{cap1}\n\\include{6-Analisis-SocioEspacial/1-Analisis}\n\\include{chapter}\n"
+
 func newEnv(t *testing.T, r *recorder) (Env, string) {
 	t.Helper()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "tesis.tex")
-	require.NoError(t, os.WriteFile(target, []byte("\\documentclass{article}\n\\begin{document}\n"), 0o644))
+	require.NoError(t, os.WriteFile(target, []byte(testDocument), 0o644))
 	return Env{
 		Target:        target,
 		Config:        &fakeConfig{},
@@ -103,12 +107,12 @@ func TestIsCommand(t *testing.T) {
 	}
 }
 
-func TestCompileVariantsTranslateTheMakefile(t *testing.T) {
+func TestCompileVariants(t *testing.T) {
 	cases := map[string][]string{
 		"ci compile rapido": {"xelatex -interaction=nonstopmode -synctex=1 tesis.tex"},
 		"ci compile borrador": {
-			`xelatex -interaction=nonstopmode -synctex=1 \def\borrador{}\input{tesis}`,
-			`xelatex -interaction=nonstopmode -synctex=1 \def\borrador{}\input{tesis}`,
+			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis \PassOptionsToPackage{draft}{graphicx}\input{tesis}`,
+			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis \PassOptionsToPackage{draft}{graphicx}\input{tesis}`,
 		},
 		"ci compile completo": {
 			"xelatex -interaction=nonstopmode -synctex=1 tesis.tex",
@@ -117,8 +121,13 @@ func TestCompileVariantsTranslateTheMakefile(t *testing.T) {
 			"xelatex -interaction=nonstopmode -synctex=1 tesis.tex",
 		},
 		"ci compile solo 6-Analisis-SocioEspacial/1-Analisis": {
-			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis_6-Analisis-SocioEspacial \def\SoloCapitulo{6-Analisis-SocioEspacial/1-Analisis}\input{tesis}`,
-			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis_6-Analisis-SocioEspacial \def\SoloCapitulo{6-Analisis-SocioEspacial/1-Analisis}\input{tesis}`,
+			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis_6-Analisis-SocioEspacial-1-Analisis \includeonly{6-Analisis-SocioEspacial/1-Analisis}\input{tesis}`,
+			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis_6-Analisis-SocioEspacial-1-Analisis \includeonly{6-Analisis-SocioEspacial/1-Analisis}\input{tesis}`,
+		},
+		// By its ending, with ".tex" and "./": the \include as written is used.
+		"ci compile solo ./1-Analisis.tex": {
+			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis_6-Analisis-SocioEspacial-1-Analisis \includeonly{6-Analisis-SocioEspacial/1-Analisis}\input{tesis}`,
+			`xelatex -interaction=nonstopmode -synctex=1 -jobname=tesis_6-Analisis-SocioEspacial-1-Analisis \includeonly{6-Analisis-SocioEspacial/1-Analisis}\input{tesis}`,
 		},
 	}
 	for line, want := range cases {
@@ -358,25 +367,66 @@ func TestCompileStreamsWithExpectedPages(t *testing.T) {
 	}
 }
 
-func TestCleanTikzRemovesOnlyTheCache(t *testing.T) {
+func TestCleanTikzFollowsTheExternalizePrefix(t *testing.T) {
 	r := &recorder{}
 	env, dir := newEnv(t, r)
-	cache := filepath.Join(dir, "Figures", "TiKz_Libraries", "externalized")
-	if err := os.MkdirAll(cache, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range []string{"fig1.pdf", "fig1.md5", "fig1.log", "fig1.dpth", "fig1.tex"} {
-		if err := os.WriteFile(filepath.Join(cache, n), []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	require.NoError(t, os.WriteFile(env.Target, []byte("\\documentclass{article}\n\\usetikzlibrary{external}\n"+
+		"\\tikzexternalize[prefix=figs/cache-]\n\\begin{document}\n"), 0o644))
+	cache := filepath.Join(dir, "figs")
+	require.NoError(t, os.MkdirAll(cache, 0o755))
+	for _, n := range []string{"cache-fig1.pdf", "cache-fig1.md5", "cache-fig1.log", "cache-fig1.dpth",
+		"cache-foto.pdf", "otra.md5", "otra.pdf", "cache-fig1.tex"} {
+		require.NoError(t, os.WriteFile(filepath.Join(cache, n), []byte("x"), 0o644))
 	}
 	out, err := Run(context.Background(), "ci clean tikz", env)
 	if err != nil || !strings.Contains(out, "4 archivos") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "fig1.tex")); err != nil {
-		t.Fatal("sources in the cache folder must be kept")
+	// Without its .md5 a PDF is the project's own image; other prefixes and
+	// sources are never touched.
+	for _, kept := range []string{"cache-foto.pdf", "otra.md5", "otra.pdf", "cache-fig1.tex"} {
+		_, err := os.Stat(filepath.Join(cache, kept))
+		assert.NoError(t, err, kept)
 	}
+}
+
+func TestCleanTikzWithoutExternalizeTouchesNothing(t *testing.T) {
+	r := &recorder{}
+	env, dir := newEnv(t, r)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tesis-figure0.md5"), []byte("x"), 0o644))
+	out, err := Run(context.Background(), "ci clean tikz", env)
+	require.NoError(t, err)
+	assert.Contains(t, out, "no usa")
+	_, err = os.Stat(filepath.Join(dir, "tesis-figure0.md5"))
+	assert.NoError(t, err)
+}
+
+func TestCleanTikzDefaultPrefixAndOutsideFolder(t *testing.T) {
+	r := &recorder{}
+	env, dir := newEnv(t, r)
+	env.Location.Folder = dir
+	require.NoError(t, os.WriteFile(env.Target, []byte("\\tikzexternalize\n\\tikzsetexternalprefix{../fuera/}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tesis-figure0.md5"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tesis-figure0.pdf"), []byte("x"), 0o644))
+	out, err := Run(context.Background(), "ci clean tikz", env)
+	require.NoError(t, err)
+	assert.Contains(t, out, "fuera del proyecto")
+	// \tikzsetexternalprefix replaces the default prefix: nothing next to the root.
+	_, err = os.Stat(filepath.Join(dir, "tesis-figure0.pdf"))
+	assert.NoError(t, err)
+}
+
+func TestCompileSoloNeedsAnInclude(t *testing.T) {
+	r := &recorder{}
+	env, _ := newEnv(t, r)
+	_, err := Run(context.Background(), "ci compile solo nada", env)
+	require.ErrorIs(t, err, ErrUsage)
+	assert.Contains(t, err.Error(), "cap1")
+	require.NoError(t, os.WriteFile(env.Target, []byte("\\documentclass{article}\n\\input{cap1}\n"), 0o644))
+	_, err = Run(context.Background(), "ci compile solo cap1", env)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `\include`)
+	assert.Empty(t, r.passes)
 }
 
 func TestCleanAllRemovesLeftovers(t *testing.T) {
@@ -509,7 +559,7 @@ func TestCompileEnginePrecedence(t *testing.T) {
 				r := &recorder{}
 				env, _ := newEnv(t, r)
 				env.Config = listedConfig{{Key: config.Key{ID: config.CompileEngine}, Value: tc.value, Scope: tc.scope}}
-				require.NoError(t, os.WriteFile(env.Target, []byte(tc.directive+"\n\\begin{document}\n"), 0o644))
+				require.NoError(t, os.WriteFile(env.Target, []byte(tc.directive+"\n\\begin{document}\n\\include{chapter}\n"), 0o644))
 				_, err := Run(context.Background(), "ci compile "+command, env)
 				require.NoError(t, err)
 				for _, pass := range r.passes {

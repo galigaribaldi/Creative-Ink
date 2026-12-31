@@ -98,8 +98,23 @@ type ImportPreview struct {
 	// AgentMemories: memory of AI agents about this folder, copied only by
 	// the exact copy.
 	AgentMemories []AgentMemory `json:"agentMemories"`
-	FreeBytes     uint64        `json:"freeBytes"`
-	Large         bool          `json:"large"`
+	// Sensitive: files that look like secrets (IsSensitiveFile), capped;
+	// SensitiveCount/SensitiveBytes are exact. Neither copy takes them
+	// unless the exact copy asks for them (ImportOptions.IncludeSensitive);
+	// ExactFiles/ExactBytes do not count them.
+	Sensitive      []string `json:"sensitive"`
+	SensitiveCount int      `json:"sensitiveCount"`
+	SensitiveBytes int64    `json:"sensitiveBytes"`
+	// OriginRefs: lines of the copied text files (hooks, Makefile, scripts…)
+	// that cite the absolute path of Source; in the copy they would still
+	// act on the original. Capped; OriginRefCount is exact (within the
+	// scan bounds). They are never rewritten.
+	OriginRefs     []OriginRef `json:"originRefs"`
+	OriginRefCount int         `json:"originRefCount"`
+	// HasLFS: a .gitattributes sends files to Git LFS (filter=lfs).
+	HasLFS    bool   `json:"hasLfs"`
+	FreeBytes uint64 `json:"freeBytes"`
+	Large     bool   `json:"large"`
 	// CanCopy is false for collections and when the disk is too full;
 	// CopyBlocked says why. Opening in place is always possible.
 	CanCopy     bool             `json:"canCopy"`
@@ -137,6 +152,8 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 		RCFiles:        []string{},
 		Excluded:       []string{},
 		AgentMemories:  []AgentMemory{},
+		Sensitive:      []string{},
+		OriginRefs:     []OriginRef{},
 		Notices:        []LocationNotice{},
 	}
 	home, _ := os.UserHomeDir()
@@ -147,7 +164,7 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 
 	var texFiles []string
 	entries := 0
-	err := walkCopyable(ctx, src, CopyOptions{HiddenFiles: importHiddenFiles, IncludeGit: true}, func(e copyEntry) error {
+	err := walkCopyable(ctx, src, CopyOptions{HiddenFiles: importHiddenFiles, IncludeGit: true, SkipSensitive: true}, func(e copyEntry) error {
 		if entries++; entries > maxImportEntries {
 			return fmt.Errorf("la carpeta tiene más de %d entradas: elige la carpeta del proyecto", maxImportEntries)
 		}
@@ -172,7 +189,7 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 	if err != nil {
 		return ImportPreview{}, err
 	}
-	if err := inspectExact(ctx, src, &p); err != nil {
+	if err := inspectExact(ctx, src, home, &p); err != nil {
 		return ImportPreview{}, err
 	}
 	p.Symlinks = listSymlinks(src)
@@ -200,20 +217,33 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 	return p, nil
 }
 
-// inspectExact counts the exact copy and what the partial one leaves out.
-func inspectExact(ctx context.Context, src string, p *ImportPreview) error {
+// inspectExact counts the exact copy and what the partial one leaves out,
+// finds the sensitive files and Git LFS, and scans the text files of the
+// exact copy for the origin's path.
+func inspectExact(ctx context.Context, src, home string, p *ImportPreview) error {
 	seen := map[string]bool{}
 	entries := 0
-	return walkCopyable(ctx, src, CopyOptions{Exact: true}, func(e copyEntry) error {
+	origin := newOriginScanner(src, home)
+	err := walkCopyable(ctx, src, CopyOptions{Exact: true}, func(e copyEntry) error {
 		if entries++; entries > 2*maxImportEntries {
 			return fmt.Errorf("la carpeta tiene más de %d entradas: elige la carpeta del proyecto", maxImportEntries)
 		}
 		if e.git {
 			return nil // .git is counted apart (GitFiles) and copied whole by both
 		}
-		if !e.dir {
+		sensitive := !e.dir && IsSensitiveFile(e.rel)
+		switch {
+		case sensitive:
+			p.SensitiveCount++
+			p.SensitiveBytes += e.size
+			appendCapped(&p.Sensitive, filepath.ToSlash(e.rel))
+		case !e.dir:
 			p.ExactFiles++
 			p.ExactBytes += e.size
+			if filepath.Base(e.rel) == ".gitattributes" && usesGitLFS(filepath.Join(src, e.rel)) {
+				p.HasLFS = true
+			}
+			origin.scan(e.rel, e.size)
 		}
 		if left := partialExclusion(e.rel, e.dir); left != "" && !seen[left] {
 			seen[left] = true
@@ -225,6 +255,8 @@ func inspectExact(ctx context.Context, src string, p *ImportPreview) error {
 		}
 		return nil
 	})
+	p.OriginRefs, p.OriginRefCount = origin.refs, origin.count
+	return err
 }
 
 // partialExclusion returns the part of rel (a folder or the file itself)
@@ -241,7 +273,7 @@ func partialExclusion(rel string, isDir bool) string {
 			return filepath.Join(parts[:i+1]...)
 		}
 	}
-	if name := parts[len(parts)-1]; !isDir && (strings.HasPrefix(name, ".") && !importHiddenFiles[name] || isBuildArtifact(name)) {
+	if name := parts[len(parts)-1]; !isDir && (strings.HasPrefix(name, ".") && !importHiddenFiles[name] || isBuildArtifact(name) || IsSensitiveFile(rel)) {
 		return rel
 	}
 	return ""
@@ -451,6 +483,8 @@ func InspectFileImport(repoRoot, file string) (ImportPreview, error) {
 		Notices:        []LocationNotice{},
 		Excluded:       []string{},
 		AgentMemories:  []AgentMemory{},
+		Sensitive:      []string{},
+		OriginRefs:     []OriginRef{},
 		CanCopy:        true,
 	}
 	p.ExactFiles, p.ExactBytes = p.Files, p.Bytes
@@ -548,7 +582,7 @@ func FinishImport(staging, dir, mainRel string, p ImportPreview, withHistory boo
 	if mode != ImportExact {
 		mode = ImportPartial
 	}
-	meta.Imported = &ImportInfo{From: p.Source, GitRoot: p.GitRoot, WithHistory: withHistory && p.HasGit, Mode: mode}
+	meta.Imported = &ImportInfo{From: p.Source, GitRoot: p.GitRoot, WithHistory: withHistory && p.HasGit, Mode: mode, LFS: p.HasLFS}
 	if p.RCHints != nil && p.RCHints.Engine != "" {
 		if _, set := meta.Config[projectEngineKey]; !set {
 			if meta.Config == nil {

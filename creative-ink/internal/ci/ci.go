@@ -1,6 +1,6 @@
 // Package ci implements the reserved `ci` (Creative Ink) commands of the
-// hybrid terminal: native Go replacements for the project's Makefile
-// targets (compile variants, cleaning) and app settings. They never
+// hybrid terminal: compile variants and cleaning that work with any LaTeX
+// project (a thesis Makefile was only the reference), and app settings. They never
 // go through a system shell and do not need `make` to be installed.
 //
 // It has no Wails dependency: the App injects what it needs through Env.
@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,19 +24,16 @@ import (
 	"creative-ink/internal/system"
 )
 
-// tikzCacheDir is the TikZ externalization cache of the project (Makefile
-// `tikz-clean`), relative to the main document's folder.
-var tikzCacheDir = filepath.Join("Figures", "TiKz_Libraries", "externalized")
-
-// tikzCachePatterns are the files `ci clean tikz` deletes there.
-var tikzCachePatterns = []string{"*.pdf", "*.md5", "*.log", "*.dpth"}
+// tikzCacheExts are the files TikZ externalization writes for each figure;
+// `ci clean tikz` deletes them for every figure that has its .md5.
+var tikzCacheExts = []string{".pdf", ".md5", ".log", ".dpth"}
 
 // leftoverExts are removed by `ci clean all` after `latexmk -C`, which does
-// not know about them (Makefile `limpiar-todo`).
+// not know about them.
 var leftoverExts = []string{".brf", ".run.xml", ".idx", ".ilg", ".ind", ".blg", ".bbl", ".xdv"}
 
-// chapterPattern restricts `ci compile solo <capítulo>`: the value is spliced
-// into TeX code (\def\SoloCapitulo{…}) and into -jobname, so braces,
+// chapterPattern restricts `ci compile solo <archivo>`: the value is spliced
+// into TeX code (\includeonly{…}) and into -jobname, so braces,
 // backslashes, spaces and `..` are rejected.
 var chapterPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 
@@ -331,9 +329,11 @@ func formatTrust(info core.TrustInfo) string {
 
 // ── compile ────────────────────────────────────────────────────────────────
 
+const compileUsage = "ci compile <rapido|borrador|completo|solo <archivo>>"
+
 func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 	if len(args) == 0 {
-		return "", usage("ci compile <rapido|borrador|completo|solo <capítulo>>")
+		return "", usage(compileUsage)
 	}
 	dir, stem, err := target(env)
 	if err != nil {
@@ -356,15 +356,17 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 
 	switch args[0] {
 	case "rapido":
-		// Makefile `rapido`: one TeX pass (minor changes, no bibliography).
+		// One TeX pass (minor changes, no bibliography).
 		passes = []compiler.Pass{texPass(false, texFile)}
 	case "borrador":
-		// Makefile `borrador`: two passes with \borrador defined (the preamble
-		// draws figures as empty boxes). Only works if the document checks it.
-		code := `\def\borrador{}\input{` + stem + `}`
-		passes = []compiler.Pass{texPass(true, code), texPass(false, code)}
+		// Two passes with graphicx in draft mode: images are empty frames of
+		// their real size, so the layout is the final one. Works with any
+		// document that loads graphicx (or a package built on it), without
+		// changing its source.
+		code := `\PassOptionsToPackage{draft}{graphicx}\input{` + stem + `}`
+		passes = []compiler.Pass{texPass(true, "-jobname="+stem, code), texPass(false, "-jobname="+stem, code)}
 	case "completo":
-		// Makefile `pdf`: TeX → bibliography → TeX → TeX. biblatex
+		// TeX → bibliography → TeX → TeX. biblatex
 		// uses Biber by default; an existing .bcf also identifies a Biber build.
 		// The guess (from the main file and an old .bcf) only serves
 		// requireTools; the real choice is made after the first pass, which
@@ -382,17 +384,22 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 		}
 	case "solo":
 		if len(args) != 2 {
-			return "", usage("ci compile solo <capítulo>   (p. ej. 6-Analisis-SocioEspacial/1-Analisis)")
+			return "", usage("ci compile solo <archivo>   (un archivo que el documento carga con \\include, p. ej. capitulos/cap1)")
 		}
-		chapter := args[1]
+		chapter := core.NormalizeIncludeName(args[1])
 		if !chapterPattern.MatchString(chapter) || strings.Contains(chapter, "..") {
-			return "", usage("capítulo inválido %q: solo letras, números, '.', '_', '-' y '/'", chapter)
+			return "", usage("archivo inválido %q: solo letras, números, '.', '_', '-' y '/'", chapter)
 		}
-		// Makefile `solo` compiles over <stem>.pdf and then renames it, which
-		// deletes the full PDF. -jobname writes tesis_<capítulo>.pdf (and its
-		// own .aux) instead, leaving the full document untouched.
-		job := stem + "_" + chapterName(chapter)
-		code := `\def\SoloCapitulo{` + chapter + `}\input{` + stem + `}`
+		name, err := chooseInclude(ctx, env, chapter)
+		if err != nil {
+			return "", err
+		}
+		// \includeonly keeps the page numbers and references of the other
+		// \include'd files (from their .aux). -jobname writes
+		// <stem>_<archivo>.pdf, with its own main .aux, so the full PDF is
+		// never touched.
+		job := stem + "_" + strings.ReplaceAll(name, "/", "-")
+		code := `\includeonly{` + name + `}\input{` + stem + `}`
 		passes = []compiler.Pass{
 			texPass(true, "-jobname="+job, code),
 			texPass(false, "-jobname="+job, code),
@@ -400,7 +407,7 @@ func runCompile(ctx context.Context, args []string, env Env) (string, error) {
 		updatesPreview = false
 		resultPDF = job + ".pdf"
 	default:
-		return "", usage("ci compile <rapido|borrador|completo|solo <capítulo>>")
+		return "", usage(compileUsage)
 	}
 	if env.findBinary == nil {
 		env.findBinary = system.FindBinary
@@ -591,15 +598,52 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// chapterName mirrors the Makefile's `dirname $(CAP)`: the chapter folder
-// ("6-Analisis-SocioEspacial/1-Analisis" → "6-Analisis-SocioEspacial"), or
-// the name itself when there is no folder.
-func chapterName(chapter string) string {
-	chapter = strings.Trim(chapter, "/")
-	if i := strings.Index(chapter, "/"); i > 0 {
-		return chapter[:i]
+// projectFolder is the folder the TeX scan stays in: the open project, or
+// the document's own folder.
+func projectFolder(env Env) string {
+	if env.Location.Folder != "" {
+		return env.Location.Folder
 	}
-	return chapter
+	return filepath.Dir(env.Target)
+}
+
+// chooseInclude finds which \include of the document `ci compile solo`
+// means: the exact argument, or the only one with that name or ending
+// (cap1 → capitulos/cap1). \includeonly only selects \include'd files.
+func chooseInclude(ctx context.Context, env Env, want string) (string, error) {
+	st, err := core.ScanTeXStructure(ctx, projectFolder(env), env.Target)
+	if err != nil {
+		return "", err
+	}
+	if len(st.Includes) == 0 {
+		return "", fmt.Errorf("%s no carga ningún archivo con \\include: «ci compile solo» usa \\includeonly, que solo funciona con "+
+			"archivos cargados con \\include (no con \\input). Cambia \\input{capitulo} por \\include{capitulo} en el documento", filepath.Base(env.Target))
+	}
+	want = core.NormalizeIncludeName(want)
+	var matches []string
+	if slices.Contains(st.Includes, want) {
+		matches = []string{want}
+	} else {
+		for _, inc := range st.Includes {
+			if strings.HasSuffix(inc, "/"+want) {
+				matches = append(matches, inc)
+			}
+		}
+	}
+	if len(matches) == 1 {
+		name := matches[0]
+		if !chapterPattern.MatchString(name) || strings.Contains(name, "..") {
+			return "", fmt.Errorf("el documento carga %q con un nombre que no se puede pasar a \\includeonly (usa solo letras, números, '.', '_', '-' y '/')", name)
+		}
+		return name, nil
+	}
+	options := matches
+	what := fmt.Sprintf("%q coincide con varios archivos", want)
+	if len(matches) == 0 {
+		options = st.Includes
+		what = fmt.Sprintf("%s no carga %q con \\include", filepath.Base(env.Target), want)
+	}
+	return "", usage("%s. Elige uno: %s", what, strings.Join(options, ", "))
 }
 
 // ── clean ──────────────────────────────────────────────────────────────────
@@ -615,10 +659,17 @@ func runClean(ctx context.Context, args []string, env Env) (string, error) {
 	switch args[0] {
 	case "tikz":
 		var report string
-		compiler.WithCompileLock(func() { report = cleanTikz(dir) })
+		st, err := core.ScanTeXStructure(ctx, projectFolder(env), env.Target)
+		if err != nil {
+			return "", err
+		}
+		if !st.TikzExternal {
+			return fmt.Sprintf("%s no usa \\tikzexternalize: no hay caché de TikZ que borrar.\n", filepath.Base(env.Target)), nil
+		}
+		compiler.WithCompileLock(func() { report = cleanTikz(projectFolder(env), dir, st.TikzPrefixes) })
 		return report, nil
 	case "all":
-		// Makefile `limpiar-todo`: latexmk -C (keeps going if it fails), then
+		// latexmk -C (keeps going if it fails), then
 		// the leftovers latexmk does not know about. Deletes the PDF too.
 		// latexmk reads the folder's .latexmkrc: -norc when it is not trusted.
 		latexmkArgs := append(append([]string{}, env.LatexmkRCArgs...), "-C", stem+".tex")
@@ -636,21 +687,58 @@ func runClean(ctx context.Context, args []string, env Env) (string, error) {
 	return "", usage("ci clean <tikz|all>")
 }
 
-func cleanTikz(dir string) string {
-	cache := filepath.Join(dir, tikzCacheDir)
-	if info, err := os.Stat(cache); err != nil || !info.IsDir() {
-		return fmt.Sprintf("No hay caché TikZ en %s\n", tikzCacheDir)
-	}
+// cleanTikz deletes the externalized figures of each prefix (relative to
+// dir, the root's folder, where TeX runs). Only figures with their .md5 are
+// touched: those are the ones TikZ wrote, never an image of the project.
+func cleanTikz(folder, dir string, prefixes []string) string {
+	var b strings.Builder
 	removed := 0
-	for _, pattern := range tikzCachePatterns {
-		matches, _ := filepath.Glob(filepath.Join(cache, pattern))
-		for _, m := range matches {
-			if os.Remove(m) == nil {
-				removed++
+	for _, prefix := range prefixes {
+		if strings.ContainsAny(prefix, `\#{}`) {
+			fmt.Fprintf(&b, "⚠ prefijo %q con macros: bórralo a mano\n", prefix)
+			continue
+		}
+		sub, file := path.Split(prefix)
+		cache, err := core.ResolveInFolder(folder, filepath.Join(dir, filepath.FromSlash(sub)))
+		if err != nil {
+			fmt.Fprintf(&b, "⚠ %q queda fuera del proyecto: no se toca\n", prefix)
+			continue
+		}
+		entries, err := os.ReadDir(cache)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if !e.Type().IsRegular() || !strings.HasPrefix(name, file) || !strings.HasSuffix(name, ".md5") {
+				continue
+			}
+			base := strings.TrimSuffix(name, ".md5")
+			for _, ext := range tikzCacheExts {
+				if os.Remove(filepath.Join(cache, base+ext)) == nil {
+					removed++
+				}
 			}
 		}
 	}
-	return fmt.Sprintf("✓ %d archivos de la caché TikZ eliminados. La próxima compilación los regenera.\n", removed)
+	if removed == 0 {
+		fmt.Fprintf(&b, "No hay figuras externalizadas (prefijo: %s).\n", displayPrefixes(prefixes))
+		return b.String()
+	}
+	fmt.Fprintf(&b, "✓ %d archivos de la caché TikZ eliminados (prefijo: %s). La próxima compilación los regenera (necesita --shell-escape).\n",
+		removed, displayPrefixes(prefixes))
+	return b.String()
+}
+
+func displayPrefixes(prefixes []string) string {
+	out := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		if p == "" {
+			p = "ninguno, junto al documento"
+		}
+		out[i] = p
+	}
+	return strings.Join(out, ", ")
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
