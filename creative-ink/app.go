@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -172,6 +173,9 @@ type App struct {
 	// or written by publishPreview, which always runs under the compile lock
 	// (the worker's OnFinished and `ci compile`), so it needs no lock of its own.
 	lastPreview previewStamp
+	// pdfRefresh: an external-PDF refresh is waiting for the compile lock
+	// (at most one; it reads the latest PDF once it gets the lock).
+	pdfRefresh atomic.Bool
 
 	// Imports (import_app.go): previews by id (the source path never comes
 	// from the UI), and the copy in progress. freeBytes is injectable.
@@ -473,9 +477,11 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 			if a.compilingDoc == "" {
 				return "", errNoDocument
 			}
-			// Untrusted .latexmkrc (Perl code) → latexmk -norc (trust_app.go).
-			dir := filepath.Dir(a.compilingDoc)
-			ctx = compiler.WithCompileOptions(ctx, a.compileOptionsFor(dir, a.compilingDoc))
+			// Untrusted .latexmkrc (Perl code) → latexmk -norc (trust_app.go),
+			// decided once the compile lock is held.
+			doc := a.compilingDoc
+			dir := filepath.Dir(doc)
+			ctx = compiler.WithCompileOptionsFunc(ctx, func() compiler.CompileOptions { return a.compileOptionsFor(dir, doc) })
 			return compile(ctx, dir, filepath.Base(a.compilingDoc))
 		},
 		compiler.Hooks{
@@ -985,7 +991,7 @@ func (a *App) OpenFile(path string) (OpenedFile, error) {
 	if err != nil {
 		return OpenedFile{}, err
 	}
-	if err := a.setWorkspaceMode(folder, clean, a.openSingleFile()); err != nil {
+	if err := a.setDocument(folder, clean); err != nil {
 		return OpenedFile{}, err
 	}
 	if a.compileTarget() != "" {
@@ -1047,7 +1053,7 @@ func (a *App) NewFileDialog() (WorkspaceState, error) {
 	if err := core.CreateEmptyFile(clean); err != nil {
 		return WorkspaceState{}, err
 	}
-	if err := a.setWorkspace(folder, clean); err != nil {
+	if err := a.setDocument(folder, clean); err != nil {
 		return WorkspaceState{}, err
 	}
 	return a.workspaceState()
@@ -1088,6 +1094,9 @@ func (a *App) SaveContent(path string, content string) (SaveResult, error) {
 	clean, err := a.validateEditablePath(folder, path)
 	if err != nil {
 		return SaveResult{}, err
+	}
+	if a.changedOnDisk(folder, clean) {
+		return SaveResult{}, errChangedOnDisk
 	}
 	if err := a.files.SaveDocument(content, clean); err != nil {
 		return SaveResult{}, err
@@ -1576,6 +1585,19 @@ func (a *App) workspace() (folder, docPath string) {
 // setWorkspace changes the open folder and active document. Entering a
 // different folder reloads its main file from .creative-ink-meta (read
 // before locking: it is disk I/O).
+// errStaleFolder: the folder changed while a call that read it was running.
+var errStaleFolder = errors.New("la carpeta abierta cambió mientras tanto; vuelve a intentarlo")
+
+// setDocument makes docPath the active document of folder, which the caller
+// read before doing slow work (dialogs, reads). If the user switched folders
+// meanwhile, it fails instead of going back to the old one behind the UI.
+func (a *App) setDocument(folder, docPath string) error {
+	if current, _ := a.workspace(); current != folder {
+		return errStaleFolder
+	}
+	return a.setWorkspaceMode(folder, docPath, a.openSingleFile())
+}
+
 func (a *App) setWorkspace(folder, docPath string) error {
 	return a.setWorkspaceMode(folder, docPath, "")
 }
@@ -1751,8 +1773,42 @@ func (a *App) rememberFile(folder, path, content string) {
 	a.knownFiles[path] = knownFile{hash: hash, version: old.version + 1}
 }
 
+// errChangedOnDisk: SaveContent refused to overwrite an external change.
+var errChangedOnDisk = errors.New("el archivo cambió en disco desde que se abrió; elige Recargar o Mantener mis cambios")
+
+// changedOnDisk reports (and announces with file:changed, like the watcher
+// would) that a known file was changed or removed outside the app since the
+// UI last loaded or saved it. Saving now would silently overwrite that
+// change: the watcher's event may not have arrived yet (debounce), or may
+// never arrive (watch limits).
+func (a *App) changedOnDisk(folder, path string) bool {
+	a.mu.RLock()
+	old, known := a.knownFiles[path]
+	a.mu.RUnlock()
+	if !known || old.removed {
+		return false // never loaded, or the user chose to save it again
+	}
+	data, err := os.ReadFile(path)
+	removed := errors.Is(err, os.ErrNotExist)
+	if err != nil && !removed {
+		return false // unreadable: let the save report its own error
+	}
+	if !removed && sha256.Sum256(data) == old.hash {
+		return false
+	}
+	a.onFileChanged(folder, path)
+	return true
+}
+
 // onFileChanged reads without holding the workspace lock and discards stale reads.
 func (a *App) onFileChanged(folder, path string) {
+	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+		// Off the watcher's loop: the compile lock may be held for a minute.
+		if t := a.compileTarget(); t != "" && compiler.PDFPath(t) == path && a.pdfRefresh.CompareAndSwap(false, true) {
+			go a.onPDFChanged(folder, path)
+		}
+		return
+	}
 	a.mu.RLock()
 	old, known := a.knownFiles[path]
 	current := a.folder == folder
@@ -1787,6 +1843,38 @@ func (a *App) onFileChanged(folder, path string) {
 	a.mu.Unlock()
 	a.emit(EventFileChanged, FileChangedEvent{Folder: folder, Path: path, Removed: removed, AffectsBuild: core.AffectsBuild(a.compileTarget(), path)})
 }
+
+// onPDFChanged shows the compile target's PDF when something outside the
+// app rewrote it (latexmk from the system terminal). Our own compiles also
+// land here, after they published that same version: nothing is emitted
+// then, so their log is kept. Limit: a PDF in $out_dir is not followed.
+func (a *App) onPDFChanged(folder, path string) {
+	a.mu.RLock()
+	current := a.folder == folder
+	a.mu.RUnlock()
+	target := a.compileTarget()
+	if !current || target == "" || compiler.PDFPath(target) != path {
+		a.pdfRefresh.Store(false)
+		return
+	}
+	event := CompileFinishedEvent{
+		Result: compiler.Result{Success: true, Logs: externalPDFNote, Diagnostics: []compiler.Diagnostic{}},
+		File:   target,
+		Cached: true,
+	}
+	var before uint64
+	compiler.WithCompileLock(func() {
+		a.pdfRefresh.Store(false) // a change from now on starts a new refresh
+		before = a.lastPreview.version
+		event.PDFVersion, event.PDFModTime = a.publishPreview(path)
+	})
+	if event.PDFVersion == 0 || event.PDFVersion == before || a.compileTarget() != target {
+		return
+	}
+	a.emit(EventCompileFinished, event)
+}
+
+const externalPDFNote = "El PDF cambió fuera de Creative-ink (por ejemplo, compilado desde la terminal del sistema): se muestra la versión nueva."
 
 // loadMainFile returns the valid main file stored in folder's meta, or "".
 func loadMainFile(folder string) string {

@@ -273,6 +273,20 @@ export namespace core {
 	        this.steps = source["steps"];
 	    }
 	}
+	export class OriginRef {
+	    file: string;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new OriginRef(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.file = source["file"];
+	        this.line = source["line"];
+	    }
+	}
 	export class LatexmkrcHints {
 	    file: string;
 	    engine: string;
@@ -330,6 +344,12 @@ export namespace core {
 	    excludedCount: number;
 	    excludedHidden: boolean;
 	    agentMemories: AgentMemory[];
+	    sensitive: string[];
+	    sensitiveCount: number;
+	    sensitiveBytes: number;
+	    originRefs: OriginRef[];
+	    originRefCount: number;
+	    hasLfs: boolean;
 	    freeBytes: number;
 	    large: boolean;
 	    canCopy: boolean;
@@ -370,6 +390,12 @@ export namespace core {
 	        this.excludedCount = source["excludedCount"];
 	        this.excludedHidden = source["excludedHidden"];
 	        this.agentMemories = this.convertValues(source["agentMemories"], AgentMemory);
+	        this.sensitive = source["sensitive"];
+	        this.sensitiveCount = source["sensitiveCount"];
+	        this.sensitiveBytes = source["sensitiveBytes"];
+	        this.originRefs = this.convertValues(source["originRefs"], OriginRef);
+	        this.originRefCount = source["originRefCount"];
+	        this.hasLfs = source["hasLfs"];
 	        this.freeBytes = source["freeBytes"];
 	        this.large = source["large"];
 	        this.canCopy = source["canCopy"];
@@ -395,6 +421,7 @@ export namespace core {
 		    return a;
 		}
 	}
+	
 	
 	
 	export class OutlineItem {
@@ -790,6 +817,7 @@ export namespace main {
 	    mainFile: string;
 	    includeGit: boolean;
 	    mode: string;
+	    includeSensitive: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ImportOptions(source);
@@ -802,6 +830,7 @@ export namespace main {
 	        this.mainFile = source["mainFile"];
 	        this.includeGit = source["includeGit"];
 	        this.mode = source["mode"];
+	        this.includeSensitive = source["includeSensitive"];
 	    }
 	}
 	export class WorkspaceState {

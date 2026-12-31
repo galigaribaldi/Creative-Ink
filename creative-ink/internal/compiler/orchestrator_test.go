@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateFilename(t *testing.T) {
@@ -222,6 +223,34 @@ func TestLatexmkArgsWithoutTheProjectRC(t *testing.T) {
 	ctx := WithCompileOptions(context.Background(), CompileOptions{NoRC: true})
 	if !CompileOptionsFrom(ctx).NoRC || CompileOptionsFrom(context.Background()).NoRC {
 		t.Fatal("options must travel in the context")
+	}
+}
+
+// The trust decision (-norc) is read only once the compile lock is held: a
+// long `ci compile` must not leave a stale decision waiting behind it.
+func TestCompileOptionsAreReadUnderTheLock(t *testing.T) {
+	compileMu.Lock()
+	read := make(chan struct{}, 1)
+	ctx := WithCompileOptionsFunc(context.Background(), func() CompileOptions {
+		read <- struct{}{}
+		return CompileOptions{}
+	})
+	done := make(chan struct{})
+	go func() {
+		_, _ = compileLaTeXContext(ctx, t.TempDir(), "main.tex", func(string) (string, bool) { return "", false })
+		close(done)
+	}()
+	select {
+	case <-read:
+		t.Fatal("options read before the lock was free")
+	case <-time.After(50 * time.Millisecond):
+	}
+	compileMu.Unlock()
+	<-done
+	select {
+	case <-read:
+	default:
+		t.Fatal("options never read")
 	}
 }
 

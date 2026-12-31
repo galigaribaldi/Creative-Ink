@@ -37,6 +37,7 @@ func (a *App) CreateFolder(parent, name string) (WorkspaceState, error) {
 // CreateFile creates an empty text file in parent (.tex if the name has no
 // extension) and makes it the active document, like ⌘N's dialog did.
 func (a *App) CreateFile(parent, name string) (WorkspaceState, error) {
+	folder, _ := a.workspace()
 	path, err := a.newEntryPath(parent, name, true)
 	if err != nil {
 		return WorkspaceState{}, err
@@ -44,8 +45,7 @@ func (a *App) CreateFile(parent, name string) (WorkspaceState, error) {
 	if err := core.CreateEmptyFile(path); err != nil {
 		return WorkspaceState{}, err
 	}
-	folder, _ := a.workspace()
-	if err := a.setWorkspace(folder, path); err != nil {
+	if err := a.setDocument(folder, path); err != nil {
 		return WorkspaceState{}, err
 	}
 	return a.workspaceState()
@@ -133,7 +133,7 @@ func (a *App) SetActiveDocument(path string) (ActiveDocument, error) {
 		return ActiveDocument{}, err
 	}
 	before := a.compileTarget()
-	if err := a.setWorkspaceMode(folder, clean, a.openSingleFile()); err != nil {
+	if err := a.setDocument(folder, clean); err != nil {
 		return ActiveDocument{}, err
 	}
 	after := a.compileTarget()
@@ -213,6 +213,15 @@ func (a *App) MoveEntry(from, toDir string) (MoveResult, error) {
 	oldMain := a.mainFile
 	a.mainFile = moved(a.mainFile)
 	newMain := a.mainFile
+	// Known files follow too: otherwise an external change to a moved file
+	// would not be reported (file:changed) and autosave would overwrite it.
+	for i, p := range a.knownOrder {
+		if np := moved(p); np != p {
+			a.knownFiles[np] = a.knownFiles[p]
+			delete(a.knownFiles, p)
+			a.knownOrder[i] = np
+		}
+	}
 	a.mu.Unlock()
 	if newMain != oldMain && newMain != "" {
 		meta, _ := core.LoadProjectMeta(folder)

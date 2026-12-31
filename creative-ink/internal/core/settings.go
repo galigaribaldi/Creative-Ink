@@ -141,6 +141,14 @@ func UpdateSettings(path string, mutate func(*Settings)) (Settings, error) {
 	}
 	defer unlock()
 	s, err := ReadSettings(path)
+	var syntax *json.SyntaxError // also a 0-byte file ("unexpected end of JSON input")
+	var badType *json.UnmarshalTypeError
+	if errors.As(err, &syntax) || errors.As(err, &badType) {
+		// Unreadable (e.g. 0 bytes after a crash): keep a copy and start over,
+		// or no setting could ever be saved again.
+		_ = os.Rename(path, path+".bad")
+		s, err = Settings{}, nil
+	}
 	if err != nil {
 		return Settings{}, err
 	}

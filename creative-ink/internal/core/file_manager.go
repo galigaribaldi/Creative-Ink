@@ -35,8 +35,16 @@ func (m *FileManager) SaveDocument(content string, path string) error {
 		return fmt.Errorf("create directory %q: %w", dir, err)
 	}
 
+	// Keep the file's permissions (a script stays executable, a private
+	// file stays private), and flush before the rename: after a power cut
+	// the file is either the old one or the new one, never empty.
+	mode := fs.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
+	if err := writeSynced(tmp, []byte(content), mode); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("write %q: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -44,6 +52,26 @@ func (m *FileManager) SaveDocument(content string, path string) error {
 		return fmt.Errorf("replace %q: %w", path, err)
 	}
 	return nil
+}
+
+func writeSynced(path string, data []byte, mode fs.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(mode); err != nil { // O_CREATE applies the umask; a reused .tmp keeps its old mode
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // MaxEditableBytes is the largest file the editor opens: CodeMirror and the

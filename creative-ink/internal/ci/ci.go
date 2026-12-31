@@ -29,7 +29,8 @@ import (
 var tikzCacheExts = []string{".pdf", ".md5", ".log", ".dpth"}
 
 // leftoverExts are removed by `ci clean all` after `latexmk -C`, which does
-// not know about them.
+// not know about them. The .bbl only goes if the project has a .bib (as
+// latexmk does): in an arXiv-style project it is the only bibliography.
 var leftoverExts = []string{".brf", ".run.xml", ".idx", ".ilg", ".ind", ".blg", ".bbl", ".xdv"}
 
 // chapterPattern restricts `ci compile solo <archivo>`: the value is spliced
@@ -674,9 +675,13 @@ func runClean(ctx context.Context, args []string, env Env) (string, error) {
 		// latexmk reads the folder's .latexmkrc: -norc when it is not trusted.
 		latexmkArgs := append(append([]string{}, env.LatexmkRCArgs...), "-C", stem+".tex")
 		passes := []compiler.Pass{{Tool: "latexmk", Args: latexmkArgs, ContinueOnError: true}}
+		keepBbl := !hasBibFile(projectFolder(env))
 		return env.runPasses(ctx, dir, passes, func() string {
 			removed := 0
 			for _, ext := range leftoverExts {
+				if ext == ".bbl" && keepBbl {
+					continue
+				}
 				if os.Remove(filepath.Join(dir, stem+ext)) == nil {
 					removed++
 				}
@@ -685,6 +690,24 @@ func runClean(ctx context.Context, args []string, env Env) (string, error) {
 		}, env.Output)
 	}
 	return "", usage("ci clean <tikz|all>")
+}
+
+// hasBibFile reports whether folder (or a visible subfolder) has a .bib.
+func hasBibFile(folder string) bool {
+	errFound := errors.New("found")
+	err := filepath.WalkDir(folder, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && p != folder && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.EqualFold(filepath.Ext(d.Name()), ".bib") {
+			return errFound
+		}
+		return nil
+	})
+	return err == errFound
 }
 
 // cleanTikz deletes the externalized figures of each prefix (relative to

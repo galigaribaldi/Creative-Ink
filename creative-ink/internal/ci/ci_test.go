@@ -432,7 +432,8 @@ func TestCompileSoloNeedsAnInclude(t *testing.T) {
 func TestCleanAllRemovesLeftovers(t *testing.T) {
 	r := &recorder{}
 	env, dir := newEnv(t, r)
-	for _, n := range []string{"tesis.bbl", "tesis.xdv", "tesis.tex"} {
+	for _, n := range []string{"tesis.bbl", "tesis.xdv", "tesis.tex", "bib/refs.bib"} {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, n)), 0o755)
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -446,6 +447,23 @@ func TestCleanAllRemovesLeftovers(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tesis.tex")); err != nil {
 		t.Fatal("the source must never be deleted")
+	}
+}
+
+// Without a .bib, the .bbl is the only copy of the bibliography (arXiv).
+func TestCleanAllKeepsTheBblWithoutBib(t *testing.T) {
+	r := &recorder{}
+	env, dir := newEnv(t, r)
+	for _, n := range []string{"tesis.bbl", "tesis.xdv", "tesis.tex"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := Run(context.Background(), "ci clean all", env); err != nil || !strings.Contains(out, "1 archivos") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tesis.bbl")); err != nil {
+		t.Fatal("the .bbl must survive when the project has no .bib")
 	}
 }
 

@@ -171,6 +171,26 @@ func TestBinaryPlistRejectsMalformed(t *testing.T) {
 	if _, err := parseBinaryPlist(append(out, trailer...)); err == nil {
 		t.Fatal("accepted a cyclic array")
 	}
+
+	// A huge declared count: n*refSize would overflow and make() would panic.
+	huge := append([]byte("bplist00"), 0xAF, 0x13)
+	huge = binary.BigEndian.AppendUint64(huge, 1<<62)
+	table = len(huge)
+	huge = binary.BigEndian.AppendUint32(huge, 8)
+	binary.BigEndian.PutUint64(trailer[24:], uint64(table))
+	if _, err := parseBinaryPlist(append(huge, trailer...)); err == nil {
+		t.Fatal("accepted a huge count")
+	}
+
+	// An array of two refs to itself: within the depth limit the work would be
+	// 2^32 visits; the visit budget stops it.
+	fan := append([]byte("bplist00"), 0xA2, 0x00, 0x00, 0x00, 0x00)
+	table = len(fan)
+	fan = binary.BigEndian.AppendUint32(fan, 8)
+	binary.BigEndian.PutUint64(trailer[24:], uint64(table))
+	if _, err := parseBinaryPlist(append(fan, trailer...)); err == nil {
+		t.Fatal("accepted an exponential fan-out")
+	}
 }
 
 func TestDecodeColorAndFont(t *testing.T) {

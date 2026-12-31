@@ -214,7 +214,9 @@ func isRelevantFileEvent(root string, ev fsnotify.Event) bool {
 			return false
 		}
 	}
-	return IsEditableFile(ev.Name)
+	// A PDF too: the target's PDF rewritten by a compile outside the app
+	// (the system terminal, another editor) must reach the preview.
+	return IsEditableFile(ev.Name) || strings.EqualFold(filepath.Ext(ev.Name), ".pdf")
 }
 
 // isRelevantEvent keeps only structural changes to entries the explorer

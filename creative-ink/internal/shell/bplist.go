@@ -20,17 +20,27 @@ type plistUID uint64
 const (
 	maxPlistDepth   = 32
 	maxPlistObjects = 1 << 20
+	// maxPlistVisits bounds the work: refs may point back to shared or
+	// cyclic objects, and depth alone would still allow exponential fan-out.
+	maxPlistVisits = 1 << 18
 )
 
 type bplist struct {
 	data    []byte
 	offsets []uint64
 	refSize int
+	visits  int
 }
 
 // parseBinaryPlist decodes data into nil, bool, int64, float64, string,
 // []byte, plistUID, []any or map[string]any.
-func parseBinaryPlist(data []byte) (any, error) {
+func parseBinaryPlist(data []byte) (v any, err error) {
+	// The file comes from outside the app: a corrupt one must never crash it.
+	defer func() {
+		if recover() != nil {
+			v, err = nil, errBadPlist
+		}
+	}()
 	if len(data) < 8+32 || string(data[:8]) != "bplist00" {
 		return nil, errBadPlist
 	}
@@ -76,6 +86,13 @@ func (p *bplist) count(off uint64, low byte) (n, next uint64, err error) {
 	if low != 0x0F {
 		return uint64(low), off + 1, nil
 	}
+	defer func() {
+		// Every element takes at least one byte: a larger count is corrupt,
+		// and checking it here keeps n*refSize from overflowing.
+		if err == nil && n > uint64(len(p.data)) {
+			n, next, err = 0, 0, errBadPlist
+		}
+	}()
 	m, err := p.bytes(off+1, 1)
 	if err != nil || m[0]>>4 != 0x1 {
 		return 0, 0, errBadPlist
@@ -100,7 +117,8 @@ func (p *bplist) ref(off uint64, i uint64) (uint64, error) {
 }
 
 func (p *bplist) object(index uint64, depth int) (any, error) {
-	if index >= uint64(len(p.offsets)) || depth > maxPlistDepth {
+	p.visits++
+	if index >= uint64(len(p.offsets)) || depth > maxPlistDepth || p.visits > maxPlistVisits {
 		return nil, errBadPlist
 	}
 	off := p.offsets[index]

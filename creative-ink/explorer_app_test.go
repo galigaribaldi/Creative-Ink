@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"creative-ink/internal/compiler"
 	"creative-ink/internal/core"
 )
 
@@ -153,4 +154,84 @@ func TestMoveEntryKeepsTheMainFileAndTheActiveDocument(t *testing.T) {
 	assert.Error(t, err)
 	_, err = a.MoveEntry(folder, partes)
 	assert.Error(t, err)
+}
+
+// Known files (file:changed) follow a move: otherwise an external change to
+// the moved file would go unnoticed and the next autosave would overwrite it.
+func TestMoveEntryKeepsKnownFiles(t *testing.T) {
+	a, _ := newTestApp(t, okCompile)
+	folder, _ := a.workspace()
+	notes := filepath.Join(folder, "notas.md")
+	require.NoError(t, os.WriteFile(notes, []byte("x"), 0o644))
+	_, err := a.LoadFile(notes)
+	require.NoError(t, err)
+	caps := filepath.Join(folder, "capitulos")
+	require.NoError(t, os.MkdirAll(caps, 0o755))
+
+	res, err := a.MoveEntry(notes, caps)
+	require.NoError(t, err)
+	a.mu.RLock()
+	_, oldKnown := a.knownFiles[notes]
+	_, newKnown := a.knownFiles[res.To]
+	a.mu.RUnlock()
+	assert.False(t, oldKnown)
+	assert.True(t, newKnown)
+}
+
+// A call that read the folder before the user switched to another one must
+// not switch back behind the UI.
+func TestSetDocumentRejectsAStaleFolder(t *testing.T) {
+	a, _ := newTestApp(t, okCompile)
+	folder, doc := a.workspace()
+	other := t.TempDir()
+	require.NoError(t, a.setWorkspace(other, ""))
+	assert.ErrorIs(t, a.setDocument(folder, doc), errStaleFolder)
+	current, _ := a.workspace()
+	assert.Equal(t, other, current)
+}
+
+// A save that would overwrite a change made outside the app (before the
+// watcher reported it) is refused, and the change is reported instead; the
+// next save ("Mantener mis cambios") goes through.
+func TestSaveContentRefusesToOverwriteAnExternalChange(t *testing.T) {
+	a, _ := newTestApp(t, okCompile)
+	folder, _ := a.workspace()
+	notes := filepath.Join(folder, "notas.md")
+	require.NoError(t, os.WriteFile(notes, []byte("x"), 0o644))
+	_, err := a.LoadFile(notes)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(notes, []byte("de fuera"), 0o644))
+
+	_, err = a.SaveContent(notes, "mío")
+	assert.ErrorIs(t, err, errChangedOnDisk)
+	data, _ := os.ReadFile(notes)
+	assert.Equal(t, "de fuera", string(data))
+
+	_, err = a.SaveContent(notes, "mío")
+	require.NoError(t, err)
+	data, _ = os.ReadFile(notes)
+	assert.Equal(t, "mío", string(data))
+}
+
+// A PDF rewritten outside the app (latexmk from the system terminal) reaches
+// the preview; the same PDF again does not emit anything.
+func TestExternalPDFChangeRefreshesThePreview(t *testing.T) {
+	a, events := newTestApp(t, okCompile)
+	folder, doc := a.workspace()
+	pdf := compiler.PDFPath(doc)
+	require.NoError(t, os.WriteFile(pdf, []byte("%PDF-1.5 uno"), 0o644))
+	for len(events) > 0 {
+		<-events
+	}
+
+	a.onPDFChanged(folder, pdf)
+	require.Len(t, events, 1)
+	ev := <-events
+	assert.Equal(t, EventCompileFinished, ev.name)
+	finished := ev.data[0].(CompileFinishedEvent)
+	assert.True(t, finished.Cached)
+	assert.NotZero(t, finished.PDFVersion)
+
+	a.onPDFChanged(folder, pdf) // unchanged: keep the log on screen
+	assert.Empty(t, events)
 }

@@ -58,6 +58,12 @@ func compileLaTeXContext(parent context.Context, workdir string, filename string
 	if err := validateFilename(filename); err != nil {
 		return "", err
 	}
+	// Lock first, then read the options: the trust decision (-norc) must be
+	// taken after waiting for another build (a `ci compile` can hold the lock
+	// for minutes, long enough for a git pull to change the .latexmkrc).
+	compileMu.Lock()
+	defer compileMu.Unlock()
+
 	opts := CompileOptionsFrom(parent)
 	args, engine, err := latexmkArgs(filename, opts)
 	if err != nil {
@@ -71,9 +77,6 @@ func compileLaTeXContext(parent context.Context, workdir string, filename string
 	if !ok {
 		return "", ErrLatexmkNotFound
 	}
-
-	compileMu.Lock()
-	defer compileMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, compileTimeout)
 	defer cancel()
@@ -246,10 +249,21 @@ func WithCompileOptions(ctx context.Context, opts CompileOptions) context.Contex
 	return context.WithValue(ctx, compileOptionsKey{}, opts)
 }
 
+// WithCompileOptionsFunc attaches options computed when they are read:
+// CompileLaTeXContext reads them once it holds the compile lock.
+func WithCompileOptionsFunc(ctx context.Context, f func() CompileOptions) context.Context {
+	return context.WithValue(ctx, compileOptionsKey{}, f)
+}
+
 // CompileOptionsFrom returns the options attached to ctx (zero if none).
 func CompileOptionsFrom(ctx context.Context) CompileOptions {
-	opts, _ := ctx.Value(compileOptionsKey{}).(CompileOptions)
-	return opts
+	switch v := ctx.Value(compileOptionsKey{}).(type) {
+	case CompileOptions:
+		return v
+	case func() CompileOptions:
+		return v()
+	}
+	return CompileOptions{}
 }
 
 // latexmkArgs builds latexmk's command line and returns the engine binary.
