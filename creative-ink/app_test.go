@@ -162,6 +162,9 @@ func TestSaveContentOfAnotherFile(t *testing.T) {
 	a, events := newTestApp(t, okCompile)
 	folder, _ := a.workspace()
 	other := filepath.Join(folder, "chapter.tex")
+	if err := os.WriteFile(other, []byte("viejo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// A late autosave of a file that is no longer active: saved, not compiled.
 	if _, err := a.SaveContent(other, "capítulo"); err != nil {

@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -47,11 +49,23 @@ func (m *FileManager) SaveDocument(content string, path string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write %q: %w", tmp, err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renameRetry(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("replace %q: %w", path, err)
 	}
 	return nil
+}
+
+// renameRetry is os.Rename, retried briefly on Windows: there, replacing a
+// file fails while another process (another window reading settings.json,
+// an antivirus, the indexer) has it open for a moment.
+func renameRetry(from, to string) error {
+	err := os.Rename(from, to)
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 5; i++ {
+		time.Sleep(20 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	return err
 }
 
 func writeSynced(path string, data []byte, mode fs.FileMode) error {

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -229,7 +230,9 @@ func TestLatexmkArgsWithoutTheProjectRC(t *testing.T) {
 // The trust decision (-norc) is read only once the compile lock is held: a
 // long `ci compile` must not leave a stale decision waiting behind it.
 func TestCompileOptionsAreReadUnderTheLock(t *testing.T) {
-	compileMu.Lock()
+	if err := lockCompile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	read := make(chan struct{}, 1)
 	ctx := WithCompileOptionsFunc(context.Background(), func() CompileOptions {
 		read <- struct{}{}
@@ -245,7 +248,7 @@ func TestCompileOptionsAreReadUnderTheLock(t *testing.T) {
 		t.Fatal("options read before the lock was free")
 	case <-time.After(50 * time.Millisecond):
 	}
-	compileMu.Unlock()
+	unlockCompile()
 	<-done
 	select {
 	case <-read:
@@ -276,5 +279,19 @@ func TestLatexmkArgsEngines(t *testing.T) {
 
 	if args, engine, err := latexmkArgs("main.tex", CompileOptions{Engine: "luatex"}); err == nil || args != nil || engine != "" {
 		t.Fatalf("unknown engine = %v, %q, %v; it must never reach latexmk", args, engine, err)
+	}
+}
+
+// Waiting for the lock ends when the build is cancelled.
+func TestCompileLockWaitCanBeCancelled(t *testing.T) {
+	if err := lockCompile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer unlockCompile()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := compileLaTeXContext(ctx, t.TempDir(), "main.tex", func(string) (string, bool) { return "", false })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want a cancelled wait", err)
 	}
 }

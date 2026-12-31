@@ -86,8 +86,10 @@ type Pass struct {
 // Memory stays bounded (maxTailBytes per pass). Cancelling ctx kills the
 // running tool and its children.
 func RunPasses(ctx context.Context, workdir string, passes []Pass, after func() string, out BuildOutput) (string, error) {
-	compileMu.Lock()
-	defer compileMu.Unlock()
+	if err := lockCompile(ctx); err != nil {
+		return "", err
+	}
+	defer unlockCompile()
 
 	ctx, cancel := context.WithTimeout(ctx, ManualBuildTimeout)
 	defer cancel()
@@ -146,8 +148,8 @@ func RunPasses(ctx context.Context, workdir string, passes []Pass, after func() 
 // WithCompileLock runs fn while no compilation can run (e.g. to delete
 // auxiliary files without racing latexmk).
 func WithCompileLock(fn func()) {
-	compileMu.Lock()
-	defer compileMu.Unlock()
+	_ = lockCompile(context.Background()) // never fails without a deadline
+	defer unlockCompile()
 	fn()
 }
 

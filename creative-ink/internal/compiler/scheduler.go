@@ -77,7 +77,7 @@ type Scheduler struct {
 	pendingManual bool // ...and at least one of them was manual
 	closed        bool
 	current       *runState     // the run in progress (nil between runs)
-	lastDuration  time.Duration // of the last run that was not cancelled
+	lastDuration  time.Duration // of the last successful run
 }
 
 // runState is the run in progress, guarded by Scheduler.mu.
@@ -195,7 +195,9 @@ func (s *Scheduler) runOnce(trigger Trigger, protected bool) (canceled bool) {
 		s.mu.Lock()
 		s.current = nil
 		canceled = run.canceled
-		if !canceled {
+		if !canceled && res.Success {
+			// A failure after 100 ms (a typo) says nothing about how long
+			// the document takes: it would shrink the cancellation window.
 			s.lastDuration = elapsed
 		}
 		s.mu.Unlock()

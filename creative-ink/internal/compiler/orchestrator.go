@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"creative-ink/internal/system"
@@ -32,8 +31,23 @@ const (
 // ErrLatexmkNotFound is returned when latexmk is not installed.
 var ErrLatexmkNotFound = errors.New("latexmk no está instalado o no se encuentra en el PATH")
 
-// compileMu serialises runs: two latexmk in the same dir corrupt aux files.
-var compileMu sync.Mutex
+// compileSem serialises runs: two latexmk in the same dir corrupt aux files.
+// A channel instead of a mutex so that waiting for it can be cancelled (a
+// cancelled build must not sit behind a 10-minute `ci compile`).
+var compileSem = make(chan struct{}, 1)
+
+// lockCompile waits for the compile lock or for ctx; unlock must be called
+// only when err is nil.
+func lockCompile(ctx context.Context) error {
+	select {
+	case compileSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func unlockCompile() { <-compileSem }
 
 // CompileLaTeX compiles without external cancellation (see CompileLaTeXContext).
 func CompileLaTeX(workdir string, filename string) (string, error) {
@@ -61,8 +75,10 @@ func compileLaTeXContext(parent context.Context, workdir string, filename string
 	// Lock first, then read the options: the trust decision (-norc) must be
 	// taken after waiting for another build (a `ci compile` can hold the lock
 	// for minutes, long enough for a git pull to change the .latexmkrc).
-	compileMu.Lock()
-	defer compileMu.Unlock()
+	if err := lockCompile(parent); err != nil {
+		return "", fmt.Errorf("compilación cancelada: %w", err)
+	}
+	defer unlockCompile()
 
 	opts := CompileOptionsFrom(parent)
 	args, engine, err := latexmkArgs(filename, opts)

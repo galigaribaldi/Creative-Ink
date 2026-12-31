@@ -384,3 +384,17 @@ func TestSchedulerThreeRapidAutoRequestsKeepOnlyTheLatest(t *testing.T) {
 	}
 	assert.EqualValues(t, 2, runs.Load())
 }
+
+// A quick failure (a typo) does not count as the document's duration.
+func TestFailedRunDoesNotSetLastDuration(t *testing.T) {
+	rec := newRecorder()
+	s := NewScheduler(func(context.Context) (string, error) { return "", errors.New("falló") }, rec.hooks())
+	defer s.Close(time.Second)
+	s.Request(TriggerManual)
+	rec.waitFinished(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastDuration != 0 {
+		t.Fatalf("lastDuration = %v after a failure", s.lastDuration)
+	}
+}

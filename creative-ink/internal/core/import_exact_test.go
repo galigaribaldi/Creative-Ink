@@ -123,3 +123,12 @@ func TestFinishImportDoesNotReplaceAProjectEngine(t *testing.T) {
 	assert.JSONEq(t, `"xelatex"`, string(meta.Config[projectEngineKey]))
 	assert.Equal(t, ImportPartial, meta.Imported.Mode)
 }
+
+// A file that vanished after the walk listed it (a TeX temp file) is
+// skipped instead of aborting the whole copy.
+func TestCopyOneFileSkipsVanishedFiles(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out", "gone.aux")
+	require.NoError(t, copyOneFile(filepath.Join(dir, "gone.aux"), out, copyEntry{mode: 0o644}, ""))
+	assert.NoFileExists(t, out)
+}

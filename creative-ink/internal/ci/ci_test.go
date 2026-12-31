@@ -498,6 +498,7 @@ func TestTrustCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "sin confianza")
 	assert.Contains(t, out, "Hash actual:   abc")
+	assert.Contains(t, out, "shasum", "explains why the hash differs from shasum")
 	assert.Contains(t, out, "Hash confiado: (ninguno)")
 
 	out, err = Run(context.Background(), "ci trust add", env)
@@ -634,4 +635,35 @@ func TestCount(t *testing.T) {
 func TestGroupedNumber(t *testing.T) {
 	assert.Equal(t, "12 345 678", groupedNumber(12345678))
 	assert.Equal(t, "0", groupedNumber(0))
+}
+
+// The target's stem goes into TeX code and the command line: a name that
+// would be an option or TeX syntax is refused before running anything.
+func TestTargetRejectsUnsafeNames(t *testing.T) {
+	for _, name := range []string{"-shell-escape.tex", "a}b.tex", "50%.tex", "x#.tex"} {
+		if _, _, err := target(Env{Target: filepath.Join(t.TempDir(), name)}); err == nil {
+			t.Errorf("target(%q) accepted", name)
+		}
+	}
+	if _, stem, err := target(Env{Target: filepath.Join(t.TempDir(), "Mi-tesis.tex")}); err != nil || stem != "Mi-tesis" {
+		t.Fatalf("stem = %q, err = %v", stem, err)
+	}
+}
+
+// With no prefix every .md5 next to the document matches: only a pair with
+// TikZ's .dpth is a figure (datos.md5 + datos.pdf are the project's).
+func TestCleanTikzEmptyPrefixNeedsTheDepthFile(t *testing.T) {
+	r := &recorder{}
+	env, dir := newEnv(t, r)
+	require.NoError(t, os.WriteFile(env.Target, []byte("\\tikzexternalize\n"), 0o644))
+	for _, n := range []string{"tesis-figure0.md5", "tesis-figure0.pdf", "tesis-figure0.dpth", "datos.md5", "datos.pdf"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644))
+	}
+	out, err := Run(context.Background(), "ci clean tikz", env)
+	require.NoError(t, err)
+	assert.Contains(t, out, "3 archivos")
+	for _, kept := range []string{"datos.md5", "datos.pdf"} {
+		_, err := os.Stat(filepath.Join(dir, kept))
+		assert.NoError(t, err, kept)
+	}
 }

@@ -176,6 +176,12 @@ func TestMoveEntryKeepsKnownFiles(t *testing.T) {
 	a.mu.RUnlock()
 	assert.False(t, oldKnown)
 	assert.True(t, newKnown)
+
+	// A late autosave to the old path must not bring the file back.
+	_, err = a.SaveContent(notes, "tarde")
+	assert.ErrorIs(t, err, errFileGone)
+	_, statErr := os.Stat(notes)
+	assert.True(t, os.IsNotExist(statErr))
 }
 
 // A call that read the folder before the user switched to another one must

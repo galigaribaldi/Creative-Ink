@@ -210,3 +210,17 @@ func noticeIDs(notices []LocationNotice) []string {
 	}
 	return ids
 }
+
+// A symlinked folder is imported through its target (CopyTree never follows
+// links: the link itself would give an empty copy), under the link's name.
+func TestInspectImportFollowsASymlinkedRoot(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "Original")
+	writeTree(t, target, map[string]string{"main.tex": doc, "secciones/intro.tex": "Hola\n"})
+	link := filepath.Join(t.TempDir(), "Mi Tesis")
+	require.NoError(t, os.Symlink(target, link))
+	p, err := InspectImport(context.Background(), t.TempDir(), link)
+	require.NoError(t, err)
+	assert.Equal(t, realPath(target), p.Source)
+	assert.Equal(t, "Mi-Tesis", p.ProposedName)
+	assert.Equal(t, 2, p.Files)
+}

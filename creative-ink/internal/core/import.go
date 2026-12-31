@@ -135,6 +135,16 @@ type ExternalRef struct {
 // space, the ID) are done there.
 func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, error) {
 	src = filepath.Clean(src)
+	name := filepath.Base(src)
+	// A symlinked folder is analysed and copied through its target: CopyTree
+	// never follows links, so the link itself would give an empty copy.
+	if info, err := os.Lstat(src); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		real := realPath(src)
+		if err := CheckProjectFolder(repoRoot, real); err != nil {
+			return ImportPreview{}, err // a link to ~ or Documents is still too broad
+		}
+		src = real
+	}
 	switch {
 	case repoRoot != "" && isInside(repoRoot, src):
 		return ImportPreview{}, ErrImportInsideRepository
@@ -143,7 +153,7 @@ func InspectImport(ctx context.Context, repoRoot, src string) (ImportPreview, er
 	}
 	p := ImportPreview{
 		Source:         src,
-		ProposedName:   Slugify(filepath.Base(src)),
+		ProposedName:   Slugify(name),
 		Documents:      []string{},
 		MainCandidates: []string{},
 		ExternalRefs:   []ExternalRef{},
@@ -225,11 +235,13 @@ func inspectExact(ctx context.Context, src, home string, p *ImportPreview) error
 	entries := 0
 	origin := newOriginScanner(src, home)
 	err := walkCopyable(ctx, src, CopyOptions{Exact: true}, func(e copyEntry) error {
-		if entries++; entries > 2*maxImportEntries {
-			return fmt.Errorf("la carpeta tiene más de %d entradas: elige la carpeta del proyecto", maxImportEntries)
-		}
 		if e.git {
 			return nil // .git is counted apart (GitFiles) and copied whole by both
+		}
+		// Twice the partial limit: the exact copy also has node_modules,
+		// auxiliary files and hidden folders.
+		if entries++; entries > 2*maxImportEntries {
+			return fmt.Errorf("la carpeta tiene más de %d entradas: elige la carpeta del proyecto", 2*maxImportEntries)
 		}
 		sensitive := !e.dir && IsSensitiveFile(e.rel)
 		switch {

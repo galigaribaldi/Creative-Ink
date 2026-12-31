@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -75,6 +76,9 @@ type copyEntry struct {
 func walkCopyable(ctx context.Context, src string, opts CopyOptions, fn func(copyEntry) error) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != src && errors.Is(err, fs.ErrNotExist) {
+				return nil // vanished while copying (a TeX temp file): nothing to copy
+			}
 			return err
 		}
 		if ctx.Err() != nil {
@@ -108,6 +112,9 @@ func walkCopyable(ctx context.Context, src string, opts CopyOptions, fn func(cop
 			return nil
 		}
 		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -186,8 +193,13 @@ func copyOneFile(src, dst string, e copyEntry, title string) error {
 		}
 	}
 	in, err := os.Open(src)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // vanished since the walk listed it
+	}
 	if err != nil {
-		return err
+		// Unreadable (permissions): stop rather than finish a copy that
+		// looks complete and is not.
+		return fmt.Errorf("no se puede leer %s: %w", filepath.Base(src), err)
 	}
 	defer in.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {

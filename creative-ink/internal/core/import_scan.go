@@ -18,12 +18,17 @@ var sensitiveNames = map[string]bool{
 	".netrc": true, "_netrc": true, ".npmrc": true, ".pypirc": true, ".git-credentials": true,
 	".pgpass": true, "id_rsa": true, "id_ed25519": true, "id_ecdsa": true, "id_dsa": true,
 	"credentials.json": true, "secrets.json": true, "secrets.yaml": true, "secrets.yml": true,
+	".htpasswd": true,
 }
+
+// sensitiveDirs are folders whose every file is a secret (lowercase).
+var sensitiveDirs = map[string]bool{".aws": true, ".ssh": true, ".gnupg": true}
 
 // sensitiveExts are extensions of keys and certificate stores. Never ".key":
 // Keynote presentations use it.
 var sensitiveExts = map[string]bool{
 	".pem": true, ".p12": true, ".pfx": true, ".jks": true, ".keystore": true, ".ppk": true,
+	".kdbx": true,
 }
 
 // IsSensitiveFile reports whether rel (relative to the imported folder)
@@ -33,7 +38,15 @@ var sensitiveExts = map[string]bool{
 // stores. Nothing inside .git is checked (it is copied as is).
 func IsSensitiveFile(rel string) bool {
 	name := strings.ToLower(filepath.Base(rel))
+	parent := strings.ToLower(filepath.Base(filepath.Dir(rel)))
+	for _, dir := range strings.Split(strings.ToLower(filepath.ToSlash(filepath.Dir(rel))), "/") {
+		if sensitiveDirs[dir] {
+			return true
+		}
+	}
 	switch {
+	case name == "config.json" && parent == ".docker":
+		return true
 	case sensitiveNames[name], sensitiveExts[filepath.Ext(name)]:
 		return true
 	case name == ".env":
@@ -45,7 +58,7 @@ func IsSensitiveFile(rel string) bool {
 		}
 		return true
 	case name == "settings.local.json":
-		return strings.EqualFold(filepath.Base(filepath.Dir(rel)), ".claude")
+		return parent == ".claude"
 	case strings.HasPrefix(name, "client_secret") && strings.HasSuffix(name, ".json"),
 		strings.Contains(name, "service-account") && strings.HasSuffix(name, ".json"):
 		return true

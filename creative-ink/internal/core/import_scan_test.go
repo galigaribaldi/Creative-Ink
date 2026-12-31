@@ -13,11 +13,12 @@ import (
 func TestIsSensitiveFile(t *testing.T) {
 	for _, rel := range []string{".env", ".env.local", ".ENV.production", ".claude/settings.local.json",
 		".netrc", ".npmrc", ".git-credentials", "keys/id_ed25519", "id_rsa", "cert/server.pem", "firma.p12",
-		"credentials.json", "client_secret_123.apps.json", "my-service-account.json", "secrets.yaml"} {
+		"credentials.json", "client_secret_123.apps.json", "my-service-account.json", "secrets.yaml",
+		".aws/credentials", "home/.ssh/config", ".gnupg/pubring.kbx", ".docker/config.json", "claves.kdbx", "web/.htpasswd"} {
 		assert.True(t, IsSensitiveFile(filepath.FromSlash(rel)), rel)
 	}
 	for _, rel := range []string{".env.example", ".env.sample", ".env.template", "settings.local.json",
-		".claude/settings.json", "id_rsa.pub", "presentacion.key", "main.tex", "environment.tex", "credenciales.tex"} {
+		".claude/settings.json", "id_rsa.pub", "presentacion.key", "main.tex", "environment.tex", "credenciales.tex", "config.json", "aws/notas.tex"} {
 		assert.False(t, IsSensitiveFile(filepath.FromSlash(rel)), rel)
 	}
 }

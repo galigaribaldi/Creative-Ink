@@ -481,7 +481,12 @@ func newApp(folder, docPath string, compile func(ctx context.Context, workdir, f
 			// decided once the compile lock is held.
 			doc := a.compilingDoc
 			dir := filepath.Dir(doc)
-			ctx = compiler.WithCompileOptionsFunc(ctx, func() compiler.CompileOptions { return a.compileOptionsFor(dir, doc) })
+			ctx = compiler.WithCompileOptionsFunc(ctx, func() compiler.CompileOptions {
+				// Called with the lock held: a .log written by a `ci compile`
+				// we waited for is older than this and is not shown as ours.
+				a.compilingStarted = time.Now()
+				return a.compileOptionsFor(dir, doc)
+			})
 			return compile(ctx, dir, filepath.Base(a.compilingDoc))
 		},
 		compiler.Hooks{
@@ -1095,8 +1100,8 @@ func (a *App) SaveContent(path string, content string) (SaveResult, error) {
 	if err != nil {
 		return SaveResult{}, err
 	}
-	if a.changedOnDisk(folder, clean) {
-		return SaveResult{}, errChangedOnDisk
+	if err := a.checkDisk(folder, clean); err != nil {
+		return SaveResult{}, err
 	}
 	if err := a.files.SaveDocument(content, clean); err != nil {
 		return SaveResult{}, err
@@ -1776,28 +1781,33 @@ func (a *App) rememberFile(folder, path, content string) {
 // errChangedOnDisk: SaveContent refused to overwrite an external change.
 var errChangedOnDisk = errors.New("el archivo cambió en disco desde que se abrió; elige Recargar o Mantener mis cambios")
 
-// changedOnDisk reports (and announces with file:changed, like the watcher
-// would) that a known file was changed or removed outside the app since the
-// UI last loaded or saved it. Saving now would silently overwrite that
-// change: the watcher's event may not have arrived yet (debounce), or may
-// never arrive (watch limits).
-func (a *App) changedOnDisk(folder, path string) bool {
+// errFileGone: SaveContent refused to recreate a path that no longer exists.
+var errFileGone = errors.New("el archivo ya no existe (se movió o se borró): no se vuelve a crear")
+
+// checkDisk refuses a save that would overwrite a change made outside the
+// app since the UI last loaded or saved the file (announced with
+// file:changed, like the watcher would: its event may not have arrived yet
+// or never arrive, watch limits), or recreate a file that was moved or
+// deleted (a late autosave during a move). Saving a removed file again is
+// allowed only after the UI was told ("Volver a guardarlo").
+func (a *App) checkDisk(folder, path string) error {
 	a.mu.RLock()
 	old, known := a.knownFiles[path]
 	a.mu.RUnlock()
-	if !known || old.removed {
-		return false // never loaded, or the user chose to save it again
-	}
 	data, err := os.ReadFile(path)
 	removed := errors.Is(err, os.ErrNotExist)
-	if err != nil && !removed {
-		return false // unreadable: let the save report its own error
-	}
-	if !removed && sha256.Sum256(data) == old.hash {
-		return false
+	switch {
+	case known && old.removed:
+		return nil // the user chose to save it again
+	case removed && !known:
+		return errFileGone
+	case !known || err != nil && !removed:
+		return nil // never loaded, or unreadable: the save reports its own error
+	case !removed && sha256.Sum256(data) == old.hash:
+		return nil
 	}
 	a.onFileChanged(folder, path)
-	return true
+	return errChangedOnDisk
 }
 
 // onFileChanged reads without holding the workspace lock and discards stale reads.

@@ -33,7 +33,9 @@ func ParseDiagnostics(log []byte, workdir, folder string) []Diagnostic {
 	lines := make([]string, 0, len(physical))
 	for i := 0; i < len(physical); i++ {
 		line := physical[i]
-		for len(physical[i]) == 79 && i+1 < len(physical) {
+		// TeX wraps at 79 bytes; a full line that just ends there must not
+		// swallow the error that follows it.
+		for len(physical[i]) == 79 && i+1 < len(physical) && !strings.HasPrefix(physical[i+1], "! ") {
 			i++
 			line += physical[i]
 		}
@@ -49,6 +51,9 @@ func ParseDiagnostics(log []byte, workdir, folder string) []Diagnostic {
 		file := ""
 		if len(stack) > 0 {
 			file = stack[len(stack)-1]
+		}
+		if strings.HasPrefix(line, "! ==> Fatal error occurred") {
+			continue // TeX's closing summary of the error already reported
 		}
 		if strings.HasPrefix(line, "! ") {
 			d := Diagnostic{Severity: "error", Kind: "error", File: file, Message: cleanDiagnostic(line[2:])}

@@ -68,3 +68,15 @@ func TestDiagnosticsTextParenthesesAndMalformedLogs(t *testing.T) {
 		_ = ParseDiagnostics(data, dir, dir)
 	}
 }
+
+// A 79-byte line that simply ends there keeps the next error apart, and
+// TeX's "==> Fatal error occurred" summary is not a second error.
+func TestParseDiagnosticsFullLineAndFatalSummary(t *testing.T) {
+	dir := t.TempDir()
+	log := strings.Repeat("x", 79) + "\n! Undefined control sequence.\nl.7 \\foo\n" +
+		"! Emergency stop.\nl.7 \\foo\n! ==> Fatal error occurred, no output PDF file produced!\n"
+	d := ParseDiagnostics([]byte(log), dir, dir)
+	if len(d) != 2 || d[0].Message == "" || d[0].Line != 7 || strings.Contains(d[1].Message, "Fatal") {
+		t.Fatalf("diagnostics: %+v", d)
+	}
+}

@@ -54,4 +54,7 @@ func TestReadLatexmkrcHintsAndFailureHints(t *testing.T) {
 	assert.Contains(t, hints, "Pistas del .latexmkrc (--shell-escape, salida en build)")
 	assert.Contains(t, hints, "--shell-escape")
 	assert.Contains(t, hints, "$out_dir")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".latexmkrc"), []byte("$force_mode = 1;\n"), 0o644))
+	assert.Contains(t, FailureHints(dir, false, false), "-halt-on-error")
 }

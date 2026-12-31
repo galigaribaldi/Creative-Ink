@@ -165,6 +165,10 @@ func FailureHints(dir string, noRC, viaCI bool) string {
 		lines = append(lines, fmt.Sprintf("· %s activa --shell-escape (minted, externalización de TikZ…). Creative-ink no lo pasa: "+
 			"si faltan figuras externalizadas o la caché de minted, el documento no compilará igual.", h.File))
 	}
+	if h.ForceMode {
+		lines = append(lines, fmt.Sprintf("· %s pide $force_mode (seguir pese a los errores). Creative-ink compila con "+
+			"-halt-on-error: se detiene en el primer error, que es el que hay que corregir.", h.File))
+	}
 	if (h.OutDir != "" || h.AuxDir != "") && !noRC && !viaCI {
 		lines = append(lines, fmt.Sprintf("· %s escribe la salida en otra carpeta ($out_dir/$aux_dir): la vista previa y SyncTeX "+
 			"buscan el PDF junto al .tex.", h.File))

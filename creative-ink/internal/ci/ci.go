@@ -325,6 +325,7 @@ func formatTrust(info core.TrustInfo) string {
 		trusted += "  ≠ actual: el archivo cambió desde que confiaste"
 	}
 	fmt.Fprintf(&b, "Hash confiado: %s\n", trusted)
+	b.WriteString("(SHA-256 del nombre y el contenido de cada archivo rc: no coincide con shasum, que solo mide el contenido)\n")
 	return b.String()
 }
 
@@ -737,6 +738,11 @@ func cleanTikz(folder, dir string, prefixes []string) string {
 				continue
 			}
 			base := strings.TrimSuffix(name, ".md5")
+			// TikZ writes a .dpth next to each .md5; without it, the pair
+			// may be the project's own files (datos.md5 + datos.pdf).
+			if _, err := os.Lstat(filepath.Join(cache, base+".dpth")); err != nil {
+				continue
+			}
 			for _, ext := range tikzCacheExts {
 				if os.Remove(filepath.Join(cache, base+ext)) == nil {
 					removed++
@@ -771,7 +777,13 @@ func target(env Env) (dir, stem string, err error) {
 	if env.Target == "" {
 		return "", "", errors.New("no hay documento: abre un .tex o marca el archivo principal (★)")
 	}
-	return filepath.Dir(env.Target), strings.TrimSuffix(filepath.Base(env.Target), filepath.Ext(env.Target)), nil
+	stem = strings.TrimSuffix(filepath.Base(env.Target), filepath.Ext(env.Target))
+	// The stem becomes a command-line argument and goes into TeX code
+	// (\input{…}, -jobname): an option or TeX syntax there is rejected.
+	if stem == "" || strings.HasPrefix(stem, "-") || strings.ContainsAny(stem, "{}\\%#") {
+		return "", "", fmt.Errorf("el nombre %q no se puede compilar desde la Terminal CI: renómbralo sin '-' al inicio ni { } \\ %% #", filepath.Base(env.Target))
+	}
+	return filepath.Dir(env.Target), stem, nil
 }
 
 func usage(format string, a ...any) error {
